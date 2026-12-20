@@ -1,0 +1,232 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { Search, Plus, Sun, Moon, Languages, RotateCcw, Filter } from 'lucide-vue-next';
+import { usePreferencesStore } from '@/stores/preferences';
+import { useWorkspaceStore } from '@/stores/workspace';
+import MemberAvatar from '@/components/common/MemberAvatar.vue';
+
+const prefs = usePreferencesStore();
+const ws = useWorkspaceStore();
+
+const currentMember = computed(() => ws.memberMap[prefs.currentUserId] || ws.members[0] || null);
+
+const hasActiveFilter = computed(() => {
+  const f = ws.filters;
+  return Boolean(
+    f.query.trim() || f.assigneeId || f.priority || f.issueType || f.status || f.onlyMine || f.component,
+  );
+});
+
+const showFilterBar = computed(() => ['board', 'backlog', 'issues'].includes(ws.activeView));
+</script>
+
+<template>
+  <header class="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1223]">
+    <!-- Top Primary Row -->
+    <div class="flex items-center justify-between gap-3 h-14 px-5">
+      <!-- Project Breadcrumb -->
+      <div class="flex items-center gap-2 min-w-0">
+        <span
+          v-if="ws.currentProject"
+          class="px-2 py-0.5 rounded text-xs font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300"
+        >
+          {{ ws.currentProject.key }}
+        </span>
+        <h1 class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+          {{ ws.currentProject?.name || prefs.t.app.name }}
+        </h1>
+        <span class="text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+        <span class="text-xs font-medium text-slate-600 dark:text-slate-400">
+          {{ prefs.t.nav[ws.activeView] }}
+        </span>
+      </div>
+
+      <!-- Command Search Trigger + Global Controls -->
+      <div class="flex items-center gap-2.5">
+        <!-- Command Palette Trigger -->
+        <button
+          type="button"
+          class="hidden md:flex items-center gap-2 px-3 py-1.5 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 transition-colors"
+          @click="ws.showCommandPalette = true"
+        >
+          <Search class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span class="truncate flex-1 text-left">{{ prefs.t.app.searchPlaceholder }}</span>
+          <kbd
+            class="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400"
+          >
+            Ctrl+K
+          </kbd>
+        </button>
+
+        <!-- Create Issue Primary CTA -->
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+          @click="
+            ws.openCreateIssueModal({
+              sprintId: ws.activeSprint?.id || null,
+              status: 'todo',
+            })
+          "
+        >
+          <Plus class="w-4 h-4" aria-hidden="true" />
+          <span>{{ prefs.t.app.createIssue }}</span>
+        </button>
+
+        <!-- Acting Member Switcher -->
+        <div class="flex items-center gap-1.5 pl-1 border-l border-slate-200 dark:border-slate-800">
+          <MemberAvatar :member="currentMember" size="sm" />
+          <select
+            v-model="prefs.currentUserId"
+            :aria-label="prefs.t.app.currentUser"
+            :title="prefs.t.app.currentUser"
+            class="text-xs bg-transparent text-slate-700 dark:text-slate-200 font-medium focus:outline-none max-w-32 truncate"
+          >
+            <option
+              v-for="m in ws.members"
+              :key="m.id"
+              :value="m.id"
+              class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            >
+              {{ m.name }}
+            </option>
+          </select>
+        </div>
+
+        <!-- Locale Switch -->
+        <button
+          type="button"
+          :aria-label="prefs.t.app.switchLang"
+          :title="prefs.t.app.switchLang"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          @click="prefs.toggleLocale"
+        >
+          <Languages class="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{{ prefs.t.app.switchLang }}</span>
+        </button>
+
+        <!-- Theme Switch -->
+        <button
+          type="button"
+          :aria-label="prefs.theme === 'dark' ? prefs.t.app.lightMode : prefs.t.app.darkMode"
+          :title="prefs.theme === 'dark' ? prefs.t.app.lightMode : prefs.t.app.darkMode"
+          class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          @click="prefs.toggleTheme"
+        >
+          <Sun v-if="prefs.theme === 'dark'" class="w-4 h-4 text-amber-400" aria-hidden="true" />
+          <Moon v-else class="w-4 h-4 text-slate-700" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Secondary Filter Toolbar (Board / Backlog / Issues) -->
+    <div
+      v-if="showFilterBar"
+      class="flex flex-wrap items-center justify-between gap-2 px-5 py-2 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0B0F1E]/70"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative">
+          <Filter
+            class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            v-model="ws.filters.query"
+            type="text"
+            :placeholder="prefs.t.app.searchPlaceholder"
+            class="pl-8 pr-2.5 py-1 w-48 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+          />
+        </div>
+
+        <!-- Only My Issues Toggle -->
+        <button
+          type="button"
+          :aria-pressed="ws.filters.onlyMine"
+          :class="[
+            'px-2.5 py-1 rounded-md text-xs font-medium border transition-colors',
+            ws.filters.onlyMine
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800',
+          ]"
+          @click="ws.filters.onlyMine = !ws.filters.onlyMine"
+        >
+          {{ prefs.t.filters.onlyMine }}
+        </button>
+
+        <!-- Assignee Filter -->
+        <select
+          v-model="ws.filters.assigneeId"
+          :aria-label="prefs.t.filters.allAssignees"
+          class="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+        >
+          <option value="">{{ prefs.t.filters.allAssignees }}</option>
+          <option value="__unassigned__">{{ prefs.t.filters.unassigned }}</option>
+          <option v-for="m in ws.members" :key="m.id" :value="m.id">{{ m.name }}</option>
+        </select>
+
+        <!-- Priority Filter -->
+        <select
+          v-model="ws.filters.priority"
+          :aria-label="prefs.t.filters.allPriorities"
+          class="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+        >
+          <option value="">{{ prefs.t.filters.allPriorities }}</option>
+          <option value="highest">{{ prefs.t.priority.highest }}</option>
+          <option value="high">{{ prefs.t.priority.high }}</option>
+          <option value="medium">{{ prefs.t.priority.medium }}</option>
+          <option value="low">{{ prefs.t.priority.low }}</option>
+          <option value="lowest">{{ prefs.t.priority.lowest }}</option>
+        </select>
+
+        <!-- Type Filter -->
+        <select
+          v-model="ws.filters.issueType"
+          :aria-label="prefs.t.filters.allTypes"
+          class="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+        >
+          <option value="">{{ prefs.t.filters.allTypes }}</option>
+          <option value="story">{{ prefs.t.type.story }}</option>
+          <option value="task">{{ prefs.t.type.task }}</option>
+          <option value="bug">{{ prefs.t.type.bug }}</option>
+          <option v-if="ws.activeView === 'issues'" value="epic">{{ prefs.t.type.epic }}</option>
+          <option v-if="ws.activeView === 'issues'" value="subtask">{{ prefs.t.type.subtask }}</option>
+        </select>
+
+        <!-- Clear Filters -->
+        <button
+          v-if="hasActiveFilter"
+          type="button"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+          @click="ws.resetFilters"
+        >
+          <RotateCcw class="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{{ prefs.t.filters.clearFilters }}</span>
+        </button>
+      </div>
+
+      <!-- Board-specific Sprint Scope & Swimlane Selector -->
+      <div v-if="ws.activeView === 'board'" class="flex items-center gap-2">
+        <select
+          v-model="ws.filters.sprintScope"
+          class="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200"
+        >
+          <option value="active">{{ prefs.t.filters.activeSprintOnly }}</option>
+          <option value="all">{{ prefs.t.filters.allProjectIssues }}</option>
+          <option value="backlog">{{ prefs.t.filters.backlogOnly }}</option>
+          <option v-for="sp in ws.projectSprints" :key="sp.id" :value="sp.id">
+            {{ sp.name }}
+          </option>
+        </select>
+
+        <select
+          v-model="ws.boardSwimlane"
+          class="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+        >
+          <option value="none">{{ prefs.t.filters.swimlaneNone }}</option>
+          <option value="assignee">{{ prefs.t.filters.swimlaneAssignee }}</option>
+          <option value="priority">{{ prefs.t.filters.swimlanePriority }}</option>
+        </select>
+      </div>
+    </div>
+  </header>
+</template>
