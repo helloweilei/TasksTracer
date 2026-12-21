@@ -47,6 +47,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const createIssueDefaults = ref<Partial<CreateIssueInput>>({});
   const showCreateProjectModal = ref<boolean>(false);
   const showCommandPalette = ref<boolean>(false);
+  const showSettingsModal = ref<boolean>(false);
 
   const toasts = ref<ToastItem[]>([]);
   const isNativeTauri = isTauriRuntime();
@@ -533,6 +534,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     createIssueDefaults,
     showCreateProjectModal,
     showCommandPalette,
+    showSettingsModal,
     toasts,
     pushToast,
     dismissToast,

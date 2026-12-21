@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue';
 import { listen } from '@tauri-apps/api/event';
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { Search, Plus, Sun, Moon, Languages, RotateCcw, Filter } from 'lucide-vue-next';
 import { isTauriRuntime } from '@/services/api';
 import { usePreferencesStore } from '@/stores/preferences';
@@ -11,6 +13,45 @@ const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 const currentMember = computed(() => ws.memberMap[prefs.currentUserId] || ws.members[0] || null);
 let unlistenNativeMenu: (() => void) | undefined;
+
+async function savePageAs() {
+  const defaultName = `taskstracer-page-${new Date().toISOString().slice(0, 10)}.html`;
+
+  try {
+    const snapshot = document.documentElement.cloneNode(true) as HTMLHtmlElement;
+    const stylesheets = snapshot.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
+    for (const stylesheet of stylesheets) {
+      const response = await fetch(stylesheet.href);
+      if (!response.ok) throw new Error(`Unable to load stylesheet: ${stylesheet.href}`);
+      const inlineStyle = document.createElement('style');
+      inlineStyle.textContent = await response.text();
+      stylesheet.replaceWith(inlineStyle);
+    }
+    snapshot.querySelectorAll('script, link[rel="modulepreload"]').forEach((element) => element.remove());
+    const html = `<!doctype html>\n${snapshot.outerHTML}`;
+
+    if (isTauriRuntime()) {
+      const targetPath = await save({
+        defaultPath: defaultName,
+        filters: [{ name: 'HTML Document', extensions: ['html'] }],
+      });
+      if (!targetPath) return;
+      await writeTextFile(targetPath, html);
+      ws.pushToast(`Saved: ${targetPath}`);
+      return;
+    }
+
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = defaultName;
+    link.click();
+    URL.revokeObjectURL(url);
+    ws.pushToast(`Saved ${defaultName}`);
+  } catch (error) {
+    ws.pushToast(String(error), 'error');
+  }
+}
 
 const hasActiveFilter = computed(() => {
   const f = ws.filters;
@@ -26,7 +67,9 @@ onMounted(() => {
 
   void listen<string>('app-menu-action', ({ payload }) => {
     if (payload === 'refresh') window.location.reload();
+    else if (payload === 'save-as') void savePageAs();
     else if (payload === 'print') window.print();
+    else if (payload === 'settings') ws.showSettingsModal = true;
   })
     .then((unlisten) => {
       unlistenNativeMenu = unlisten;

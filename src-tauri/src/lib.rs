@@ -28,14 +28,18 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
+                let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+                let file = Submenu::with_items(app, "文件", true, &[&settings])?;
                 let refresh = MenuItem::with_id(app, "refresh", "刷新", true, Some("CmdOrCtrl+R"))?;
+                let save_as =
+                    MenuItem::with_id(app, "save-as", "另存为", true, Some("CmdOrCtrl+S"))?;
                 let separator = PredefinedMenuItem::separator(app)?;
                 let print = MenuItem::with_id(app, "print", "打印", true, Some("CmdOrCtrl+P"))?;
                 let edit = Submenu::with_items(
                     app,
                     "编辑",
                     true,
-                    &[&refresh, &separator, &print],
+                    &[&refresh, &separator, &save_as, &print],
                 )?;
 
                 #[cfg(debug_assertions)]
@@ -44,12 +48,12 @@ pub fn run() {
                     edit.append(&inspect)?;
                 }
 
-                let menu = Menu::with_items(app, &[&edit])?;
+                let menu = Menu::with_items(app, &[&file, &edit])?;
                 app.set_menu(menu)?;
                 app.on_menu_event(|app, event| {
                     let action = event.id().as_ref();
                     match action {
-                        "refresh" | "print" => {
+                        "settings" | "refresh" | "save-as" | "print" => {
                             if let Err(error) = app.emit("app-menu-action", action) {
                                 eprintln!("Failed to dispatch menu action '{action}': {error}");
                             }

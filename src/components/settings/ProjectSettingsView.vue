@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { Download, Upload, UserPlus, Trash2, Save, Database } from 'lucide-vue-next';
-import { save, open } from '@tauri-apps/plugin-dialog';
-import { writeTextFile, readTextFile } from '@tauri-apps/plugin-fs';
-import { isTauriRuntime } from '@/services/api';
+import { UserPlus, Trash2, Save } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
@@ -21,7 +18,6 @@ const memberEmail = ref<string>('');
 const memberRole = ref<string>('Engineer');
 const memberColor = ref<string>('#2563EB');
 
-const fileInputRef = ref<HTMLInputElement | null>(null);
 const confirmProjectDelete = ref<boolean>(false);
 
 watch(
@@ -63,60 +59,6 @@ async function handleAddMember() {
   }
 }
 
-async function handleExportJson() {
-  try {
-    const json = await ws.exportBackup();
-    const defaultName = `taskstracer-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    if (isTauriRuntime()) {
-      const targetPath = await save({
-        defaultPath: defaultName,
-        filters: [{ name: 'JSON Snapshot', extensions: ['json'] }],
-      });
-      if (targetPath) {
-        await writeTextFile(targetPath, json);
-        ws.pushToast(`Exported: ${targetPath}`);
-      }
-    } else {
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = defaultName;
-      a.click();
-      URL.revokeObjectURL(url);
-      ws.pushToast(`Exported ${defaultName}`);
-    }
-  } catch (err) {
-    ws.pushToast(String(err), 'error');
-  }
-}
-
-async function handleImportJson() {
-  try {
-    if (isTauriRuntime()) {
-      const selected = await open({
-        multiple: false,
-        filters: [{ name: 'JSON Snapshot', extensions: ['json'] }],
-      });
-      if (typeof selected === 'string' && selected) {
-        const content = await readTextFile(selected);
-        await ws.importBackup(content);
-      }
-    } else {
-      fileInputRef.value?.click();
-    }
-  } catch (err) {
-    ws.pushToast(String(err), 'error');
-  }
-}
-
-async function onWebFileSelected(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-  const content = await file.text();
-  await ws.importBackup(content);
-  (e.target as HTMLInputElement).value = '';
-}
 </script>
 
 <template>
@@ -190,45 +132,6 @@ async function onWebFileSelected(e: Event) {
           />
         </div>
       </form>
-
-      <!-- SQLite JSON Backup & Restore -->
-      <section class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1223] p-5 space-y-3">
-        <div class="flex items-center gap-2">
-          <Database class="w-4 h-4 text-blue-500" aria-hidden="true" />
-          <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.settings.backupTitle }}</h2>
-        </div>
-        <p class="text-slate-600 dark:text-slate-400 leading-relaxed">
-          {{ prefs.t.settings.backupDesc }}
-        </p>
-
-        <div class="flex flex-wrap items-center gap-3 pt-1">
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white font-semibold transition-colors"
-            @click="handleExportJson"
-          >
-            <Download class="w-4 h-4" aria-hidden="true" />
-            <span>{{ prefs.t.settings.exportJson }}</span>
-          </button>
-
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold transition-colors"
-            @click="handleImportJson"
-          >
-            <Upload class="w-4 h-4" aria-hidden="true" />
-            <span>{{ prefs.t.settings.importJson }}</span>
-          </button>
-
-          <input
-            ref="fileInputRef"
-            type="file"
-            accept="application/json,.json"
-            class="hidden"
-            @change="onWebFileSelected"
-          />
-        </div>
-      </section>
 
       <!-- Team Members Management -->
       <section class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1223] p-5 space-y-4">

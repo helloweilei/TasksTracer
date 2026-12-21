@@ -14,10 +14,13 @@ import IssueDetailDrawer from '@/components/modals/IssueDetailDrawer.vue';
 import CreateIssueModal from '@/components/modals/CreateIssueModal.vue';
 import CreateProjectModal from '@/components/modals/CreateProjectModal.vue';
 import CommandPaletteModal from '@/components/modals/CommandPaletteModal.vue';
+import SettingsModal from '@/components/modals/SettingsModal.vue';
 
 const ws = useWorkspaceStore();
 
 function onGlobalKeydown(e: KeyboardEvent) {
+  if (ws.showSettingsModal && e.key !== 'Escape') return;
+
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     ws.showCommandPalette = !ws.showCommandPalette;
@@ -27,6 +30,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
     if (ws.showCommandPalette) ws.showCommandPalette = false;
     else if (ws.showCreateIssueModal) ws.showCreateIssueModal = false;
     else if (ws.showCreateProjectModal) ws.showCreateProjectModal = false;
+    else if (ws.showSettingsModal) ws.showSettingsModal = false;
     else if (ws.selectedIssueId) ws.closeIssueDetail();
     return;
   }
@@ -78,6 +82,7 @@ onUnmounted(() => {
     <CreateIssueModal />
     <CreateProjectModal />
     <CommandPaletteModal />
+    <SettingsModal />
 
     <!-- Toast Stack -->
     <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
