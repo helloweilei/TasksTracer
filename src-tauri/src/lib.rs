@@ -5,6 +5,11 @@ pub mod models;
 use db::DbState;
 use std::sync::Mutex;
 use tauri::Manager;
+#[cfg(desktop)]
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    Emitter,
+};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -20,6 +25,46 @@ pub fn run() {
             let conn = db::init_connection(&db_path)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(DbState(Mutex::new(conn)));
+
+            #[cfg(desktop)]
+            {
+                let refresh = MenuItem::with_id(app, "refresh", "刷新", true, Some("CmdOrCtrl+R"))?;
+                let separator = PredefinedMenuItem::separator(app)?;
+                let print = MenuItem::with_id(app, "print", "打印", true, Some("CmdOrCtrl+P"))?;
+                let edit = Submenu::with_items(
+                    app,
+                    "编辑",
+                    true,
+                    &[&refresh, &separator, &print],
+                )?;
+
+                #[cfg(debug_assertions)]
+                {
+                    let inspect = MenuItem::with_id(app, "inspect", "检查", true, None::<&str>)?;
+                    edit.append(&inspect)?;
+                }
+
+                let menu = Menu::with_items(app, &[&edit])?;
+                app.set_menu(menu)?;
+                app.on_menu_event(|app, event| {
+                    let action = event.id().as_ref();
+                    match action {
+                        "refresh" | "print" => {
+                            if let Err(error) = app.emit("app-menu-action", action) {
+                                eprintln!("Failed to dispatch menu action '{action}': {error}");
+                            }
+                        }
+                        #[cfg(debug_assertions)]
+                        "inspect" => {
+                            if let Some(window) = app.get_webview_window("main") {
+                                window.open_devtools();
+                            }
+                        }
+                        _ => {}
+                    }
+                });
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

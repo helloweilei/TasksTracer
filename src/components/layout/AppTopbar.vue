@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, onUnmounted } from 'vue';
+import { listen } from '@tauri-apps/api/event';
 import { Search, Plus, Sun, Moon, Languages, RotateCcw, Filter } from 'lucide-vue-next';
+import { isTauriRuntime } from '@/services/api';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
 
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
-
 const currentMember = computed(() => ws.memberMap[prefs.currentUserId] || ws.members[0] || null);
+let unlistenNativeMenu: (() => void) | undefined;
 
 const hasActiveFilter = computed(() => {
   const f = ws.filters;
@@ -18,6 +20,25 @@ const hasActiveFilter = computed(() => {
 });
 
 const showFilterBar = computed(() => ['board', 'backlog', 'issues'].includes(ws.activeView));
+
+onMounted(() => {
+  if (!isTauriRuntime()) return;
+
+  void listen<string>('app-menu-action', ({ payload }) => {
+    if (payload === 'refresh') window.location.reload();
+    else if (payload === 'print') window.print();
+  })
+    .then((unlisten) => {
+      unlistenNativeMenu = unlisten;
+    })
+    .catch((error: unknown) => {
+      ws.pushToast(String(error), 'error');
+    });
+});
+
+onUnmounted(() => {
+  unlistenNativeMenu?.();
+});
 </script>
 
 <template>

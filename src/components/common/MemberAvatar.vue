@@ -20,7 +20,7 @@ const initials = computed(() => {
   if (!props.member?.name) return '';
   const cleaned = props.member.name.replace(/\(.*?\)/g, '').trim();
   if (/[\u4e00-\u9fa5]/.test(cleaned)) {
-    return cleaned.slice(-2);
+    return cleaned[0];
   }
   const parts = cleaned.split(/\s+/);
   return parts

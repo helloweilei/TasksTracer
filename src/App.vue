@@ -52,7 +52,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex h-screen w-screen overflow-hidden bg-[#F8FAFC] dark:bg-[#020617] text-slate-900 dark:text-slate-100">
+  <div
+    class="flex h-screen w-screen overflow-hidden bg-[#F8FAFC] dark:bg-[#020617] text-slate-900 dark:text-slate-100"
+    @contextmenu.prevent
+  >
     <!-- Left Navigation Sidebar -->
     <AppSidebar />
 
