@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
-import { Search, Plus, Sun, Moon, Languages, RotateCcw, Filter } from 'lucide-vue-next';
+import { Search, Plus, Sun, Moon, Languages, RotateCcw, Filter, Columns3 } from 'lucide-vue-next';
 import { isTauriRuntime } from '@/services/api';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
+import BoardColumnsModal from '@/components/board/BoardColumnsModal.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
 
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 const currentMember = computed(() => ws.memberMap[prefs.currentUserId] || ws.members[0] || null);
+const showBoardColumnsModal = ref(false);
 let unlistenNativeMenu: (() => void) | undefined;
 
 async function savePageAs() {
@@ -290,7 +292,20 @@ onUnmounted(() => {
           <option value="assignee">{{ prefs.t.filters.swimlaneAssignee }}</option>
           <option value="priority">{{ prefs.t.filters.swimlanePriority }}</option>
         </select>
+
+        <button
+          type="button"
+          :aria-label="prefs.t.board.manageColumns"
+          :title="prefs.t.board.manageColumns"
+          class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          @click="showBoardColumnsModal = true"
+        >
+          <Columns3 class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{ prefs.t.board.manageColumns }}</span>
+        </button>
       </div>
     </div>
+
+    <BoardColumnsModal v-if="showBoardColumnsModal" @close="showBoardColumnsModal = false" />
   </header>
 </template>

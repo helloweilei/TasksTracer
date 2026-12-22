@@ -240,10 +240,9 @@ function formatActionLabel(action: string): string {
             @change="ws.updateIssue({ id: issue.id, status: ($event.target as HTMLSelectElement).value as IssueStatus })"
           >
             <option value="backlog">{{ prefs.t.status.backlog }}</option>
-            <option value="todo">{{ prefs.t.status.todo }}</option>
-            <option value="in_progress">{{ prefs.t.status.in_progress }}</option>
-            <option value="in_review">{{ prefs.t.status.in_review }}</option>
-            <option value="done">{{ prefs.t.status.done }}</option>
+            <option v-for="column in ws.projectBoardColumns" :key="column.status" :value="column.status">
+              {{ ws.statusLabel(column.status) }}
+            </option>
           </select>
 
           <!-- Delete Issue with Two-step Confirm -->

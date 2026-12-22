@@ -109,11 +109,18 @@ const burndown = computed(() => {
 });
 
 const statusDist = computed(() => {
+  const defaultColors: Record<string, string> = {
+    done: 'bg-emerald-500',
+    in_review: 'bg-violet-500',
+    in_progress: 'bg-blue-500',
+    todo: 'bg-slate-500',
+  };
+  const customColors = ['bg-cyan-500', 'bg-amber-500', 'bg-pink-500', 'bg-indigo-500'];
   const statuses: { key: IssueStatus; color: string }[] = [
-    { key: 'done', color: 'bg-emerald-500' },
-    { key: 'in_review', color: 'bg-violet-500' },
-    { key: 'in_progress', color: 'bg-blue-500' },
-    { key: 'todo', color: 'bg-slate-500' },
+    ...ws.projectBoardColumns.map((column, index) => ({
+      key: column.status,
+      color: defaultColors[column.status] || customColors[index % customColors.length],
+    })),
     { key: 'backlog', color: 'bg-slate-300 dark:bg-slate-700' },
   ];
   const total = Math.max(1, ws.projectIssues.length);
@@ -121,7 +128,7 @@ const statusDist = computed(() => {
     const count = ws.projectIssues.filter((i) => i.status === s.key).length;
     return {
       ...s,
-      label: prefs.t.status[s.key],
+      label: ws.statusLabel(s.key),
       count,
       pct: Math.round((count / total) * 100),
     };
@@ -197,7 +204,7 @@ function formatAction(action: string): string {
         <div class="mt-2 flex items-baseline gap-2">
           <span class="text-2xl font-bold text-slate-900 dark:text-slate-100">{{ kpis.total }}</span>
           <span class="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-            {{ kpis.done }} {{ prefs.t.status.done }}
+            {{ kpis.done }} {{ ws.statusLabel('done') }}
           </span>
         </div>
       </div>

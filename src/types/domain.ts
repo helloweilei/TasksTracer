@@ -1,5 +1,5 @@
 export type IssueType = 'epic' | 'story' | 'task' | 'bug' | 'subtask';
-export type IssueStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
+export type IssueStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | (string & {});
 export type IssuePriority = 'highest' | 'high' | 'medium' | 'low' | 'lowest';
 export type SprintStatus = 'planned' | 'active' | 'completed';
 export type ActiveView = 'board' | 'backlog' | 'issues' | 'epics' | 'reports' | 'settings';
@@ -39,6 +39,14 @@ export interface Project {
   nextIssueNum: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BoardColumn {
+  projectId: string;
+  status: IssueStatus;
+  name: string | null;
+  color: string | null;
+  position: number;
 }
 
 export interface CreateProjectInput {
@@ -219,6 +227,7 @@ export interface IssueDetailPayload {
 export interface WorkspaceBootstrap {
   members: Member[];
   projects: Project[];
+  boardColumns: BoardColumn[];
   sprints: Sprint[];
   issues: Issue[];
   recentActivities: ActivityLog[];
@@ -229,6 +238,7 @@ export interface BackupBundle {
   exportedAt: string;
   members: Member[];
   projects: Project[];
+  boardColumns: BoardColumn[];
   sprints: Sprint[];
   issues: Issue[];
   comments: Comment[];

@@ -48,6 +48,17 @@ pub struct Project {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BoardColumn {
+    pub project_id: String,
+    pub status: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateProjectInput {
     pub key: String,
     pub name: String,
@@ -249,6 +260,7 @@ pub struct IssueDetailPayload {
 pub struct WorkspaceBootstrap {
     pub members: Vec<Member>,
     pub projects: Vec<Project>,
+    pub board_columns: Vec<BoardColumn>,
     pub sprints: Vec<Sprint>,
     pub issues: Vec<Issue>,
     pub recent_activities: Vec<ActivityLog>,
@@ -261,6 +273,8 @@ pub struct BackupBundle {
     pub exported_at: String,
     pub members: Vec<Member>,
     pub projects: Vec<Project>,
+    #[serde(default)]
+    pub board_columns: Vec<BoardColumn>,
     pub sprints: Vec<Sprint>,
     pub issues: Vec<Issue>,
     pub comments: Vec<Comment>,

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   ActivityLog,
+  BoardColumn,
   BackupBundle,
   Comment,
   CreateCommentInput,
@@ -11,6 +12,7 @@ import type {
   CreateWorklogInput,
   Issue,
   IssueDetailPayload,
+  IssueStatus,
   Member,
   Project,
   Sprint,
@@ -28,6 +30,7 @@ export function isTauriRuntime(): boolean {
 }
 
 const WEB_STORAGE_KEY = 'taskstracer.web.db.v1';
+const DEFAULT_BOARD_STATUSES: IssueStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
@@ -35,6 +38,16 @@ function uid(prefix: string): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function defaultBoardColumns(projectId: string): BoardColumn[] {
+  return DEFAULT_BOARD_STATUSES.map((status, position) => ({
+    projectId,
+    status,
+    name: null,
+    color: null,
+    position,
+  }));
 }
 
 function buildWebSeedBundle(): BackupBundle {
@@ -287,6 +300,7 @@ function buildWebSeedBundle(): BackupBundle {
     exportedAt: nowIso(),
     members,
     projects,
+    boardColumns: projects.flatMap((project) => defaultBoardColumns(project.id)),
     sprints,
     issues,
     comments,
@@ -301,7 +315,7 @@ function readWebDb(): BackupBundle {
     if (raw) {
       const parsed = JSON.parse(raw) as BackupBundle;
       if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
-        const normalized = normalizeProjectMemberships(parsed);
+        const normalized = normalizeProjectBoardColumns(normalizeProjectMemberships(parsed));
         if (normalized !== parsed) writeWebDb(normalized);
         return normalized;
       }
@@ -330,6 +344,27 @@ function normalizeProjectMemberships(bundle: BackupBundle): BackupBundle {
   };
 }
 
+function normalizeProjectBoardColumns(bundle: BackupBundle): BackupBundle {
+  const columns = Array.isArray(bundle.boardColumns) ? bundle.boardColumns : [];
+  const normalizedColumns = columns.map((column) => ({
+    ...column,
+    color: column.color ?? null,
+  }));
+  const configuredProjectIds = new Set(columns.map((column) => column.projectId));
+  const missingProjects = bundle.projects.filter((project) => !configuredProjectIds.has(project.id));
+  const needsColorNormalization = columns.some((column) => column.color === undefined);
+  if (missingProjects.length === 0 && !needsColorNormalization && columns === bundle.boardColumns) {
+    return bundle;
+  }
+  return {
+    ...bundle,
+    boardColumns: [
+      ...normalizedColumns,
+      ...missingProjects.flatMap((project) => defaultBoardColumns(project.id)),
+    ],
+  };
+}
+
 export const api = {
   async bootstrapWorkspace(): Promise<WorkspaceBootstrap> {
     if (isTauriRuntime()) {
@@ -339,6 +374,7 @@ export const api = {
     return {
       members: db.members,
       projects: db.projects,
+      boardColumns: db.boardColumns,
       sprints: db.sprints,
       issues: db.issues,
       recentActivities: [...db.activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 60),
@@ -431,6 +467,7 @@ export const api = {
       updatedAt: ts,
     };
     db.projects.push(project);
+    db.boardColumns.push(...defaultBoardColumns(project.id));
     writeWebDb(db);
     return project;
   },
@@ -456,6 +493,134 @@ export const api = {
     db.projects[idx] = updated;
     writeWebDb(db);
     return updated;
+  },
+
+  async createBoardColumn(projectId: string, name: string): Promise<BoardColumn> {
+    if (isTauriRuntime()) {
+      return invoke<BoardColumn>('create_board_column_cmd', { projectId, name });
+    }
+    const db = readWebDb();
+    if (!db.projects.some((project) => project.id === projectId)) {
+      throw new Error('Project not found');
+    }
+    const trimmedName = name.trim();
+    if (!trimmedName || trimmedName.length > 40) {
+      throw new Error('Column name must be between 1 and 40 characters');
+    }
+
+    const columns = db.boardColumns.filter((column) => column.projectId === projectId);
+    const doneColumn = columns.find((column) => column.status === 'done');
+    const position = doneColumn?.position ?? Math.max(-1, ...columns.map((column) => column.position)) + 1;
+    db.boardColumns = db.boardColumns.map((column) =>
+      column.projectId === projectId && column.position >= position
+        ? { ...column, position: column.position + 1 }
+        : column,
+    );
+    const created: BoardColumn = {
+      projectId,
+      status: uid('status'),
+      name: trimmedName,
+      color: null,
+      position,
+    };
+    db.boardColumns.push(created);
+    writeWebDb(db);
+    return created;
+  },
+
+  async renameBoardColumn(projectId: string, status: IssueStatus, name: string): Promise<BoardColumn> {
+    if (isTauriRuntime()) {
+      return invoke<BoardColumn>('rename_board_column_cmd', { projectId, status, name });
+    }
+    const db = readWebDb();
+    const idx = db.boardColumns.findIndex(
+      (column) => column.projectId === projectId && column.status === status,
+    );
+    if (idx < 0) throw new Error('Board column not found');
+    const trimmedName = name.trim();
+    if (!trimmedName || trimmedName.length > 40) {
+      throw new Error('Column name must be between 1 and 40 characters');
+    }
+    const updated = { ...db.boardColumns[idx], name: trimmedName };
+    db.boardColumns[idx] = updated;
+    writeWebDb(db);
+    return updated;
+  },
+
+  async setBoardColumnColor(
+    projectId: string,
+    status: IssueStatus,
+    color: string | null,
+  ): Promise<BoardColumn> {
+    if (isTauriRuntime()) {
+      return invoke<BoardColumn>('set_board_column_color_cmd', { projectId, status, color });
+    }
+    const db = readWebDb();
+    const idx = db.boardColumns.findIndex(
+      (column) => column.projectId === projectId && column.status === status,
+    );
+    if (idx < 0) throw new Error('Board column not found');
+    if (color !== null && !/^#[0-9a-fA-F]{6}$/.test(color)) {
+      throw new Error('Board column color must be a six-digit hex value');
+    }
+    const updated = { ...db.boardColumns[idx], color };
+    db.boardColumns[idx] = updated;
+    writeWebDb(db);
+    return updated;
+  },
+
+  async reorderBoardColumns(projectId: string, orderedStatuses: IssueStatus[]): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('reorder_board_columns_cmd', { projectId, orderedStatuses });
+    }
+    const db = readWebDb();
+    const columns = db.boardColumns.filter((column) => column.projectId === projectId);
+    const uniqueStatuses = new Set(orderedStatuses);
+    if (
+      columns.length !== orderedStatuses.length ||
+      uniqueStatuses.size !== orderedStatuses.length ||
+      columns.some((column) => !uniqueStatuses.has(column.status))
+    ) {
+      throw new Error('Column order must contain each project column exactly once');
+    }
+    const positions = new Map(orderedStatuses.map((status, position) => [status, position]));
+    db.boardColumns = db.boardColumns.map((column) => {
+      const position = column.projectId === projectId ? positions.get(column.status) : undefined;
+      return position === undefined ? column : { ...column, position };
+    });
+    writeWebDb(db);
+  },
+
+  async deleteBoardColumn(projectId: string, status: IssueStatus): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('delete_board_column_cmd', { projectId, status });
+    }
+    const db = readWebDb();
+    const exists = db.boardColumns.some(
+      (column) => column.projectId === projectId && column.status === status,
+    );
+    if (!exists) throw new Error('Board column not found');
+    const issueCount = db.issues.filter(
+      (issue) => issue.projectId === projectId && issue.status === status,
+    ).length;
+    if (issueCount > 0) {
+      throw new Error(`Cannot delete this column while it contains ${issueCount} issue(s)`);
+    }
+    if (status === 'done') {
+      throw new Error('The Done column is required and cannot be deleted');
+    }
+    const columns = db.boardColumns.filter((column) => column.projectId === projectId);
+    if (columns.length <= 1) throw new Error('At least one board column must remain');
+
+    const remaining = columns.filter((column) => column.status !== status);
+    const positions = new Map(remaining.map((column, position) => [column.status, position]));
+    db.boardColumns = db.boardColumns.map((column) => {
+      const position = positions.get(column.status);
+      return column.projectId === projectId && position !== undefined
+        ? { ...column, position }
+        : column;
+    }).filter((column) => column.projectId !== projectId || column.status !== status);
+    writeWebDb(db);
   },
 
   async addProjectMember(projectId: string, memberId: string): Promise<Project> {
@@ -497,6 +662,7 @@ export const api = {
     const db = readWebDb();
     const issueIds = new Set(db.issues.filter((i) => i.projectId === projectId).map((i) => i.id));
     db.projects = db.projects.filter((p) => p.id !== projectId);
+    db.boardColumns = db.boardColumns.filter((column) => column.projectId !== projectId);
     db.sprints = db.sprints.filter((s) => s.projectId !== projectId);
     db.issues = db.issues.filter((i) => i.projectId !== projectId);
     db.comments = db.comments.filter((c) => !issueIds.has(c.issueId));
@@ -904,7 +1070,7 @@ export const api = {
     if (!parsed || !Array.isArray(parsed.projects) || parsed.projects.length === 0) {
       throw new Error('Invalid backup file: no projects found');
     }
-    writeWebDb(normalizeProjectMemberships(parsed));
+    writeWebDb(normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)));
     return this.bootstrapWorkspace();
   },
 };

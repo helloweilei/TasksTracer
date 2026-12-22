@@ -87,6 +87,43 @@ button:disabled {
   background: rgba(148, 163, 184, 0.58);
 }
 
+/* Kanban tactile drag & FLIP displacement animations */
+body.kanban-dragging,
+body.kanban-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+body.kanban-column-dragging,
+body.kanban-column-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.kanban-list-move {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kanban-no-flip .kanban-list-move {
+  transition: none !important;
+}
+
+.kanban-col-move {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kanban-col-no-flip .kanban-col-move {
+  transition: none !important;
+}
+
+.swimlane-row-move {
+  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swimlane-row-no-flip .swimlane-row-move {
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

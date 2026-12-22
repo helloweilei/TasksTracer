@@ -5,6 +5,7 @@ import { usePreferencesStore } from '@/stores/preferences';
 import type {
   ActiveView,
   ActivityLog,
+  BoardColumn,
   CreateCommentInput,
   CreateIssueInput,
   CreateMemberInput,
@@ -25,12 +26,15 @@ import type {
   UpdateSprintInput,
 } from '@/types/domain';
 
+const DEFAULT_BOARD_STATUSES: IssueStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
+
 export const useWorkspaceStore = defineStore('workspace', () => {
   const prefs = usePreferencesStore();
 
   const loading = ref<boolean>(true);
   const members = ref<Member[]>([]);
   const projects = ref<Project[]>([]);
+  const boardColumns = ref<BoardColumn[]>([]);
   const sprints = ref<Sprint[]>([]);
   const issues = ref<Issue[]>([]);
   const recentActivities = ref<ActivityLog[]>([]);
@@ -72,6 +76,89 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }, 3400);
   }
 
+  async function createBoardColumn(name: string): Promise<BoardColumn | null> {
+    const project = currentProject.value;
+    if (!project) return null;
+    try {
+      const column = await api.createBoardColumn(project.id, name);
+      boardColumns.value.push(column);
+      return column;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return null;
+    }
+  }
+
+  async function renameBoardColumn(status: IssueStatus, name: string): Promise<boolean> {
+    const project = currentProject.value;
+    if (!project) return false;
+    try {
+      const column = await api.renameBoardColumn(project.id, status, name);
+      const index = boardColumns.value.findIndex(
+        (item) => item.projectId === project.id && item.status === status,
+      );
+      if (index >= 0) boardColumns.value[index] = column;
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
+  async function setBoardColumnColor(status: IssueStatus, color: string | null): Promise<boolean> {
+    const project = currentProject.value;
+    if (!project) return false;
+    try {
+      const column = await api.setBoardColumnColor(project.id, status, color);
+      const index = boardColumns.value.findIndex(
+        (item) => item.projectId === project.id && item.status === status,
+      );
+      if (index >= 0) boardColumns.value[index] = column;
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
+  async function reorderBoardColumns(orderedStatuses: IssueStatus[]): Promise<boolean> {
+    const project = currentProject.value;
+    if (!project) return false;
+    const prevColumns = boardColumns.value.map((column) => ({ ...column }));
+    const positions = new Map(orderedStatuses.map((status, position) => [status, position]));
+    boardColumns.value = boardColumns.value.map((column) => {
+      const position =
+        column.projectId === project.id ? positions.get(column.status) : undefined;
+      return position === undefined ? column : { ...column, position };
+    });
+    try {
+      await api.reorderBoardColumns(project.id, orderedStatuses);
+      return true;
+    } catch (err) {
+      boardColumns.value = prevColumns;
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
+  async function deleteBoardColumn(status: IssueStatus): Promise<boolean> {
+    const project = currentProject.value;
+    if (!project) return false;
+    try {
+      await api.deleteBoardColumn(project.id, status);
+      boardColumns.value = boardColumns.value
+        .filter((column) => column.projectId === project.id)
+        .sort((a, b) => a.position - b.position)
+        .filter((column) => column.status !== status)
+        .map((column, position) => ({ ...column, position }))
+        .concat(boardColumns.value.filter((column) => column.projectId !== project.id));
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
   function dismissToast(id: string) {
     toasts.value = toasts.value.filter((x) => x.id !== id);
   }
@@ -79,6 +166,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const currentProject = computed<Project | null>(() => {
     return projects.value.find((p) => p.id === currentProjectId.value) || projects.value[0] || null;
   });
+
+  const projectBoardColumns = computed<BoardColumn[]>(() =>
+    boardColumns.value
+      .filter((column) => column.projectId === currentProject.value?.id)
+      .sort((a, b) => a.position - b.position),
+  );
+  const doneStatus = computed<IssueStatus>(() => 'done');
+
+  function isDoneStatus(status: IssueStatus): boolean {
+    return status === doneStatus.value;
+  }
+
+  function statusLabel(status: IssueStatus): string {
+    if (status === 'backlog') return prefs.t.status.backlog;
+    const column = projectBoardColumns.value.find((item) => item.status === status);
+    if (column?.name) return column.name;
+    return prefs.t.status[status as keyof typeof prefs.t.status] || status;
+  }
 
   const memberMap = computed<Record<string, Member>>(() => {
     const map: Record<string, Member> = {};
@@ -188,12 +293,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function hydrateBootstrap(data: {
     members: Member[];
     projects: Project[];
+    boardColumns: BoardColumn[];
     sprints: Sprint[];
     issues: Issue[];
     recentActivities: ActivityLog[];
   }) {
     members.value = data.members;
     projects.value = data.projects;
+    boardColumns.value = data.boardColumns;
     sprints.value = data.sprints;
     issues.value = data.issues;
     recentActivities.value = data.recentActivities;
@@ -243,7 +350,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function openCreateIssueModal(defaults: Partial<CreateIssueInput> = {}) {
-    createIssueDefaults.value = defaults;
+    const projectId = defaults.projectId || currentProject.value?.id;
+    const statuses = boardColumns.value
+      .filter((column) => column.projectId === projectId)
+      .sort((a, b) => a.position - b.position);
+    const status =
+      defaults.status === 'backlog' || statuses.some((column) => column.status === defaults.status)
+        ? defaults.status
+        : statuses[0]?.status || 'todo';
+    createIssueDefaults.value = { ...defaults, projectId, status };
     showCreateIssueModal.value = true;
   }
 
@@ -293,13 +408,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function moveIssueColumn(issueId: string, targetStatus: IssueStatus, orderedIds: string[]) {
+  async function moveIssueColumn(
+    issueId: string,
+    targetStatus: IssueStatus,
+    orderedIds: string[],
+    swimlanePatch?: { priority?: Issue['priority']; assigneeId?: string },
+  ) {
     // Optimistic UI update for snappy drag & drop
     const prevSnapshot = issues.value.map((i) => ({ ...i }));
     const item = issues.value.find((i) => i.id === issueId);
     if (item) {
       item.status = targetStatus;
       item.resolution = targetStatus === 'done' ? 'done' : null;
+      if (swimlanePatch?.priority) {
+        item.priority = swimlanePatch.priority;
+      }
+      if (swimlanePatch?.assigneeId !== undefined) {
+        item.assigneeId = swimlanePatch.assigneeId === '' ? null : swimlanePatch.assigneeId;
+      }
     }
     orderedIds.forEach((id, idx) => {
       const target = issues.value.find((x) => x.id === id);
@@ -307,6 +433,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     });
 
     try {
+      if (swimlanePatch && (swimlanePatch.priority || swimlanePatch.assigneeId !== undefined)) {
+        await api.updateIssue({
+          id: issueId,
+          priority: swimlanePatch.priority,
+          assigneeId: swimlanePatch.assigneeId,
+          actorId: prefs.currentUserId,
+        });
+      }
       const updated = await api.moveIssue(issueId, targetStatus, orderedIds, prefs.currentUserId);
       const idx = issues.value.findIndex((i) => i.id === updated.id);
       if (idx >= 0) issues.value[idx] = updated;
@@ -442,6 +576,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       const proj = await api.createProject(input);
       projects.value.push(proj);
+      boardColumns.value.push(
+        ...DEFAULT_BOARD_STATUSES.map((status, position) => ({
+          projectId: proj.id,
+          status,
+          name: null,
+          color: null,
+          position,
+        })),
+      );
       selectProject(proj.id);
       pushToast(`${proj.key} — ${proj.name}`);
       return proj;
@@ -586,6 +729,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     recentActivities,
     currentProjectId,
     currentProject,
+    projectBoardColumns,
+    doneStatus,
+    isDoneStatus,
+    statusLabel,
     memberMap,
     projectSprints,
     activeSprint,
@@ -627,6 +774,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     deleteSprint,
     createProject,
     updateProject,
+    createBoardColumn,
+    renameBoardColumn,
+    setBoardColumnColor,
+    reorderBoardColumns,
+    deleteBoardColumn,
     addProjectMember,
     removeProjectMember,
     deleteProject,

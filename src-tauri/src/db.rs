@@ -72,7 +72,19 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
             FOREIGN KEY(member_id) REFERENCES members(id) ON DELETE CASCADE
         );
 
+        CREATE TABLE IF NOT EXISTS project_board_columns (
+            project_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            name TEXT,
+            color TEXT,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (project_id, status),
+            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+
         CREATE INDEX IF NOT EXISTS idx_project_members_member ON project_members(member_id);
+        CREATE INDEX IF NOT EXISTS idx_board_columns_project_order
+            ON project_board_columns(project_id, position);
 
         CREATE TABLE IF NOT EXISTS sprints (
             id TEXT PRIMARY KEY,
@@ -161,6 +173,8 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("Schema initialization failed: {e}"))?;
 
+    ensure_board_column_color_column(conn)?;
+
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -178,6 +192,70 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
         .map_err(|e| format!("Failed to migrate project memberships: {e}"))?;
     }
 
+    ensure_default_board_columns(conn)?;
+
+    Ok(())
+}
+
+fn ensure_board_column_color_column(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(project_board_columns)")
+        .map_err(|e| e.to_string())?;
+    let column_names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    if !column_names.iter().any(|name| name == "color") {
+        conn.execute(
+            "ALTER TABLE project_board_columns ADD COLUMN color TEXT",
+            [],
+        )
+        .map_err(|e| format!("Failed to add board column color: {e}"))?;
+    }
+    Ok(())
+}
+
+fn insert_default_board_columns(conn: &Connection, project_id: &str) -> Result<(), String> {
+    for (position, status) in ["todo", "in_progress", "in_review", "done"]
+        .iter()
+        .enumerate()
+    {
+        conn.execute(
+            "INSERT OR IGNORE INTO project_board_columns (project_id, status, name, position)
+             VALUES (?1, ?2, NULL, ?3)",
+            params![project_id, status, position as i64],
+        )
+        .map_err(|e| format!("Failed to create default board columns: {e}"))?;
+    }
+    Ok(())
+}
+
+fn ensure_default_board_columns(conn: &Connection) -> Result<(), String> {
+    let project_ids = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM projects")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        rows
+    };
+
+    for project_id in project_ids {
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM project_board_columns WHERE project_id = ?1",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if count == 0 {
+            insert_default_board_columns(conn, &project_id)?;
+        }
+    }
     Ok(())
 }
 
@@ -925,6 +1003,58 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, String> {
     Ok(projects)
 }
 
+pub fn list_project_board_columns(
+    conn: &Connection,
+    project_id: &str,
+) -> Result<Vec<BoardColumn>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT project_id, status, name, color, position
+             FROM project_board_columns
+             WHERE project_id = ?1
+             ORDER BY position ASC, status ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let columns = stmt
+        .query_map(params![project_id], |row| {
+            Ok(BoardColumn {
+                project_id: row.get(0)?,
+                status: row.get(1)?,
+                name: row.get(2)?,
+                color: row.get(3)?,
+                position: row.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(columns)
+}
+
+pub fn list_board_columns(conn: &Connection) -> Result<Vec<BoardColumn>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT project_id, status, name, color, position
+             FROM project_board_columns
+             ORDER BY project_id ASC, position ASC, status ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let columns = stmt
+        .query_map([], |row| {
+            Ok(BoardColumn {
+                project_id: row.get(0)?,
+                status: row.get(1)?,
+                name: row.get(2)?,
+                color: row.get(3)?,
+                position: row.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(columns)
+}
+
 pub fn create_project(conn: &Connection, input: CreateProjectInput) -> Result<Project, String> {
     let key: String = input
         .key
@@ -960,8 +1090,227 @@ pub fn create_project(conn: &Connection, input: CreateProjectInput) -> Result<Pr
         .map_err(|e| format!("Failed to add project lead as member: {e}"))?;
     }
 
+    insert_default_board_columns(&tx, &id)?;
     tx.commit().map_err(|e| e.to_string())?;
     get_project(conn, &id)
+}
+
+pub fn create_board_column(
+    conn: &Connection,
+    project_id: &str,
+    name: &str,
+) -> Result<BoardColumn, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Column name cannot be empty".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("Column name cannot exceed 40 characters".into());
+    }
+
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let done_position: Option<i64> = tx
+        .query_row(
+            "SELECT position FROM project_board_columns
+             WHERE project_id = ?1 AND status = 'done'",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let position = if let Some(done_position) = done_position {
+        done_position
+    } else {
+        tx.query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1
+             FROM project_board_columns WHERE project_id = ?1",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?
+    };
+
+    tx.execute(
+        "UPDATE project_board_columns
+         SET position = position + 1
+         WHERE project_id = ?1 AND position >= ?2",
+        params![project_id, position],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let status = format!("custom-{}", Uuid::new_v4());
+    tx.execute(
+        "INSERT INTO project_board_columns (project_id, status, name, position)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![project_id, status, name, position],
+    )
+    .map_err(|e| format!("Failed to create board column: {e}"))?;
+
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(BoardColumn {
+        project_id: project_id.to_string(),
+        status,
+        name: Some(name.to_string()),
+        color: None,
+        position,
+    })
+}
+
+pub fn set_board_column_color(
+    conn: &Connection,
+    project_id: &str,
+    status: &str,
+    color: Option<&str>,
+) -> Result<BoardColumn, String> {
+    if let Some(value) = color {
+        if value.len() != 7
+            || !value.starts_with('#')
+            || !value[1..]
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        {
+            return Err("Board column color must be a six-digit hex value".into());
+        }
+    }
+
+    let changed = conn
+        .execute(
+            "UPDATE project_board_columns SET color = ?1
+             WHERE project_id = ?2 AND status = ?3",
+            params![color, project_id, status],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("Board column not found: {status}"));
+    }
+
+    list_project_board_columns(conn, project_id)?
+        .into_iter()
+        .find(|column| column.status == status)
+        .ok_or_else(|| format!("Board column not found after color update: {status}"))
+}
+
+pub fn reorder_board_columns(
+    conn: &Connection,
+    project_id: &str,
+    ordered_statuses: &[String],
+) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let columns = list_project_board_columns(&tx, project_id)?;
+    if columns.is_empty() {
+        return Err(format!("No board columns found for project: {project_id}"));
+    }
+    if ordered_statuses.len() != columns.len()
+        || ordered_statuses
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != ordered_statuses.len()
+        || columns
+            .iter()
+            .any(|column| !ordered_statuses.contains(&column.status))
+    {
+        return Err("Column order must contain each project column exactly once".into());
+    }
+
+    for (position, status) in ordered_statuses.iter().enumerate() {
+        tx.execute(
+            "UPDATE project_board_columns SET position = ?1
+             WHERE project_id = ?2 AND status = ?3",
+            params![position as i64, project_id, status],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub fn rename_board_column(
+    conn: &Connection,
+    project_id: &str,
+    status: &str,
+    name: &str,
+) -> Result<BoardColumn, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Column name cannot be empty".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("Column name cannot exceed 40 characters".into());
+    }
+
+    let changed = conn
+        .execute(
+            "UPDATE project_board_columns SET name = ?1
+             WHERE project_id = ?2 AND status = ?3",
+            params![name, project_id, status],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("Board column not found: {status}"));
+    }
+
+    list_project_board_columns(conn, project_id)?
+        .into_iter()
+        .find(|column| column.status == status)
+        .ok_or_else(|| format!("Board column not found after update: {status}"))
+}
+
+pub fn delete_board_column(
+    conn: &Connection,
+    project_id: &str,
+    status: &str,
+) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let issue_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM issues WHERE project_id = ?1 AND status = ?2",
+            params![project_id, status],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if issue_count > 0 {
+        return Err(format!(
+            "Cannot delete this column while it contains {issue_count} issue(s)"
+        ));
+    }
+    if status == "done" {
+        return Err("The Done column is required and cannot be deleted".into());
+    }
+
+    let column_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM project_board_columns WHERE project_id = ?1",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if column_count <= 1 {
+        return Err("At least one board column must remain".into());
+    }
+
+    let changed = tx
+        .execute(
+            "DELETE FROM project_board_columns WHERE project_id = ?1 AND status = ?2",
+            params![project_id, status],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("Board column not found: {status}"));
+    }
+
+    for (position, column) in list_project_board_columns(&tx, project_id)?
+        .iter()
+        .enumerate()
+    {
+        tx.execute(
+            "UPDATE project_board_columns SET position = ?1
+             WHERE project_id = ?2 AND status = ?3",
+            params![position as i64, project_id, column.status],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn update_project(conn: &Connection, input: UpdateProjectInput) -> Result<Project, String> {
@@ -1908,6 +2257,7 @@ pub fn get_bootstrap(conn: &Connection) -> Result<WorkspaceBootstrap, String> {
     Ok(WorkspaceBootstrap {
         members: list_members(conn)?,
         projects: list_projects(conn)?,
+        board_columns: list_board_columns(conn)?,
         sprints: list_sprints(conn, None)?,
         issues: list_issues(conn, None)?,
         recent_activities: list_recent_activities(conn, None, 60)?,
@@ -1917,6 +2267,7 @@ pub fn get_bootstrap(conn: &Connection) -> Result<WorkspaceBootstrap, String> {
 pub fn export_backup(conn: &Connection) -> Result<BackupBundle, String> {
     let members = list_members(conn)?;
     let projects = list_projects(conn)?;
+    let board_columns = list_board_columns(conn)?;
     let sprints = list_sprints(conn, None)?;
     let issues = list_issues(conn, None)?;
 
@@ -1964,6 +2315,7 @@ pub fn export_backup(conn: &Connection) -> Result<BackupBundle, String> {
         exported_at: now_iso(),
         members,
         projects,
+        board_columns,
         sprints,
         issues,
         comments,
@@ -1985,6 +2337,7 @@ pub fn import_backup(
         .iter()
         .map(|member| member.id.clone())
         .collect();
+    let board_columns = bundle.board_columns;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
     tx.execute_batch(
@@ -1994,6 +2347,7 @@ pub fn import_backup(
         DELETE FROM comments;
         DELETE FROM issues;
         DELETE FROM sprints;
+        DELETE FROM project_board_columns;
         DELETE FROM projects;
         DELETE FROM members;
         ",
@@ -2034,6 +2388,21 @@ pub fn import_backup(
             )
             .map_err(|e| format!("Failed to restore project membership: {e}"))?;
         }
+    }
+
+    for column in board_columns {
+        tx.execute(
+            "INSERT INTO project_board_columns (project_id, status, name, color, position)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                column.project_id,
+                column.status,
+                column.name,
+                column.color,
+                column.position
+            ],
+        )
+        .map_err(|e| format!("Failed to restore project board column: {e}"))?;
     }
 
     for s in bundle.sprints {
@@ -2121,6 +2490,7 @@ pub fn import_backup(
         .map_err(|e| e.to_string())?;
     }
 
+    ensure_default_board_columns(&tx)?;
     tx.commit().map_err(|e| e.to_string())?;
     get_bootstrap(conn)
 }
@@ -2128,6 +2498,80 @@ pub fn import_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_project_board_column_crud_and_delete_guards() {
+        let conn = Connection::open_in_memory().expect("in memory db");
+        init_schema_and_seed(&conn).expect("init & seed");
+
+        let defaults = list_project_board_columns(&conn, "p-tt").expect("default columns");
+        assert_eq!(defaults.len(), 4);
+        assert_eq!(
+            defaults.last().map(|column| column.status.as_str()),
+            Some("done")
+        );
+
+        let created = create_board_column(&conn, "p-tt", "Ready for QA").expect("create column");
+        assert_eq!(created.position, 3);
+        let ordered = list_project_board_columns(&conn, "p-tt").expect("ordered columns");
+        assert_eq!(ordered[3].status, created.status);
+        assert_eq!(ordered[4].status, "done");
+
+        let renamed = rename_board_column(&conn, "p-tt", &created.status, "QA Review")
+            .expect("rename column");
+        assert_eq!(renamed.name.as_deref(), Some("QA Review"));
+
+        let colored = set_board_column_color(&conn, "p-tt", &created.status, Some("#AABBCC"))
+            .expect("set column color");
+        assert_eq!(colored.color.as_deref(), Some("#AABBCC"));
+        let backup = export_backup(&conn).expect("export board column color");
+        let restored = import_backup(&conn, backup).expect("restore board column color");
+        assert!(restored.board_columns.iter().any(|column| {
+            column.status == created.status && column.color.as_deref() == Some("#AABBCC")
+        }));
+        let invalid_color = set_board_column_color(&conn, "p-tt", &created.status, Some("blue"))
+            .expect_err("reject invalid color");
+        assert!(invalid_color.contains("six-digit hex"));
+
+        let mut reordered = list_project_board_columns(&conn, "p-tt")
+            .expect("columns before reorder")
+            .into_iter()
+            .map(|column| column.status)
+            .collect::<Vec<_>>();
+        reordered.swap(0, 1);
+        reorder_board_columns(&conn, "p-tt", &reordered).expect("reorder columns");
+        let reordered_columns =
+            list_project_board_columns(&conn, "p-tt").expect("columns after reorder");
+        assert_eq!(reordered_columns[0].status, reordered[0]);
+        assert_eq!(reordered_columns[1].status, reordered[1]);
+        let invalid_order = reorder_board_columns(&conn, "p-tt", &reordered[..1])
+            .expect_err("reject incomplete order");
+        assert!(invalid_order.contains("exactly once"));
+
+        let error = delete_board_column(&conn, "p-tt", "todo").expect_err("non-empty column");
+        assert!(error.contains("contains"));
+        delete_board_column(&conn, "p-tt", &created.status).expect("delete empty custom column");
+    }
+
+    #[test]
+    fn test_migrates_existing_board_columns_color_column() {
+        let conn = Connection::open_in_memory().expect("in memory db");
+        conn.execute_batch(
+            "CREATE TABLE project_board_columns (
+                project_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                name TEXT,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (project_id, status)
+            )",
+        )
+        .expect("create legacy board columns table");
+
+        init_schema_and_seed(&conn).expect("migrate existing board columns table");
+        let columns = list_project_board_columns(&conn, "p-tt").expect("read migrated columns");
+        assert_eq!(columns.len(), 4);
+        assert!(columns.iter().all(|column| column.color.is_none()));
+    }
 
     #[test]
     fn test_seed_and_issue_lifecycle() {
@@ -2138,6 +2582,10 @@ mod tests {
         assert!(boot.projects.len() >= 2);
         assert!(boot.members.len() >= 5);
         assert!(boot.issues.len() >= 10);
+        assert!(boot
+            .board_columns
+            .iter()
+            .any(|column| column.project_id == "p-tt"));
 
         // Create new issue in TT project
         let created = create_issue(

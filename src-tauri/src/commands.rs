@@ -60,6 +60,58 @@ pub fn update_project_cmd(
 }
 
 #[tauri::command]
+pub fn create_board_column_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    name: String,
+) -> Result<BoardColumn, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::create_board_column(&conn, &project_id, &name)
+}
+
+#[tauri::command]
+pub fn set_board_column_color_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    status: String,
+    color: Option<String>,
+) -> Result<BoardColumn, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::set_board_column_color(&conn, &project_id, &status, color.as_deref())
+}
+
+#[tauri::command]
+pub fn reorder_board_columns_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    ordered_statuses: Vec<String>,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::reorder_board_columns(&conn, &project_id, &ordered_statuses)
+}
+
+#[tauri::command]
+pub fn rename_board_column_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    status: String,
+    name: String,
+) -> Result<BoardColumn, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::rename_board_column(&conn, &project_id, &status, &name)
+}
+
+#[tauri::command]
+pub fn delete_board_column_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    status: String,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::delete_board_column(&conn, &project_id, &status)
+}
+
+#[tauri::command]
 pub fn add_project_member_cmd(
     state: State<'_, DbState>,
     project_id: String,

@@ -134,10 +134,9 @@ async function handleSubmit() {
               class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
             >
               <option value="backlog">{{ prefs.t.status.backlog }}</option>
-              <option value="todo">{{ prefs.t.status.todo }}</option>
-              <option value="in_progress">{{ prefs.t.status.in_progress }}</option>
-              <option value="in_review">{{ prefs.t.status.in_review }}</option>
-              <option value="done">{{ prefs.t.status.done }}</option>
+              <option v-for="column in ws.projectBoardColumns" :key="column.status" :value="column.status">
+                {{ ws.statusLabel(column.status) }}
+              </option>
             </select>
           </div>
         </div>

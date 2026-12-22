@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   Plus,
   Play,
@@ -9,6 +9,7 @@ import {
   Trash2,
   Calendar,
   Pencil,
+  GripVertical,
   X,
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
@@ -20,6 +21,7 @@ import type { Issue, Sprint } from '@/types/domain';
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 
+const pageScrollRef = ref<HTMLElement | null>(null);
 const collapsedGroups = ref<Record<string, boolean>>({});
 const showSprintForm = ref<boolean>(false);
 const editingSprint = ref<Sprint | null>(null);
@@ -33,6 +35,40 @@ const moveUnfinishedTarget = ref<string>('');
 
 const quickBacklogTitle = ref<string>('');
 const showCompletedSprints = ref<boolean>(false);
+
+// --- Tactile Pointer Row Drag between Sprints & Backlog ---
+interface PendingBacklogDrag {
+  issueId: string;
+  sourceGroupId: string; // sprintId or '__backlog__'
+  pointerId: number;
+  startX: number;
+  startY: number;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  width: number;
+  height: number;
+}
+
+const draggingIssueId = ref<string | null>(null);
+const hoverGroupId = ref<string | null>(null);
+const dragRowWidth = ref<number>(640);
+const dragRowHeight = ref<number>(42);
+const rowFloatX = ref<number>(0);
+const rowFloatY = ref<number>(0);
+const rowOriginX = ref<number>(120);
+const rowOriginY = ref<number>(20);
+const rowLiftScale = ref<number>(1);
+const isRowLifted = ref<boolean>(false);
+
+let pendingDrag: PendingBacklogDrag | null = null;
+let pointerX = 0;
+let pointerY = 0;
+let dragRafId: number | null = null;
+let suppressRowClick = false;
+
+const draggedIssue = computed<Issue | null>(() =>
+  draggingIssueId.value ? ws.projectIssues.find((i) => i.id === draggingIssueId.value) || null : null,
+);
 
 const visibleSprints = computed(() => {
   const order = { active: 0, planned: 1, completed: 2 };
@@ -55,7 +91,7 @@ const backlogIssues = computed(() => nonEpicNonSubIssues.value.filter((i) => !i.
 
 function sprintPointsStats(list: Issue[]) {
   const total = list.reduce((s, i) => s + (i.storyPoints || 0), 0);
-  const done = list.filter((i) => i.status === 'done').reduce((s, i) => s + (i.storyPoints || 0), 0);
+  const done = list.filter((i) => ws.isDoneStatus(i.status)).reduce((s, i) => s + (i.storyPoints || 0), 0);
   return { total, done };
 }
 
@@ -140,25 +176,171 @@ async function confirmCompleteSprint() {
 }
 
 async function assignIssueSprint(issue: Issue, targetSprintId: string) {
+  const firstBoardStatus = ws.projectBoardColumns[0]?.status || 'todo';
   await ws.updateIssue({
     id: issue.id,
     sprintId: targetSprintId, // "" moves to Backlog
-    status: targetSprintId && issue.status === 'backlog' ? 'todo' : issue.status,
+    status: targetSprintId && issue.status === 'backlog' ? firstBoardStatus : issue.status,
   });
 }
 
-function onRowDragStart(e: DragEvent, issue: Issue) {
-  e.dataTransfer?.setData('text/plain', issue.id);
+function stopDragLoop() {
+  if (dragRafId !== null) {
+    cancelAnimationFrame(dragRafId);
+    dragRafId = null;
+  }
 }
 
-async function onGroupDrop(e: DragEvent, targetSprintId: string) {
-  e.preventDefault();
-  const id = e.dataTransfer?.getData('text/plain');
-  if (!id) return;
-  const issue = ws.projectIssues.find((i) => i.id === id);
-  if (issue) {
-    await assignIssueSprint(issue, targetSprintId);
+function resetBacklogDrag() {
+  stopDragLoop();
+  document.body.classList.remove('kanban-dragging');
+  pendingDrag = null;
+  draggingIssueId.value = null;
+  hoverGroupId.value = null;
+  rowLiftScale.value = 1;
+  isRowLifted.value = false;
+}
+
+function updateHoveredGroup(clientX: number, clientY: number) {
+  const groupEl = document
+    .elementFromPoint(clientX, clientY)
+    ?.closest<HTMLElement>('[data-backlog-group]');
+  hoverGroupId.value = groupEl?.dataset.backlogGroup || null;
+}
+
+function tickBacklogDrag() {
+  if (!draggingIssueId.value || !pendingDrag) {
+    dragRafId = null;
+    return;
   }
+
+  rowLiftScale.value += (1.015 - rowLiftScale.value) * 0.25;
+
+  const scroller = pageScrollRef.value;
+  if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+    const rect = scroller.getBoundingClientRect();
+    const edge = 56;
+    const maxSpeed = 14;
+    let scrolled = false;
+
+    if (pointerY > rect.bottom - edge && scroller.scrollTop < scroller.scrollHeight - scroller.clientHeight) {
+      const ratio = Math.min(1, (pointerY - (rect.bottom - edge)) / edge);
+      scroller.scrollTop += Math.ceil(maxSpeed * ratio * ratio);
+      scrolled = true;
+    } else if (pointerY < rect.top + edge && scroller.scrollTop > 0) {
+      const ratio = Math.min(1, (rect.top + edge - pointerY) / edge);
+      scroller.scrollTop -= Math.ceil(maxSpeed * ratio * ratio);
+      scrolled = true;
+    }
+
+    if (scrolled) {
+      updateHoveredGroup(pointerX, pointerY);
+    }
+  }
+
+  dragRafId = requestAnimationFrame(tickBacklogDrag);
+}
+
+function onRowPointerDown(e: PointerEvent, issue: Issue, groupId: string) {
+  if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if ((e.target as HTMLElement).closest('button:not([data-issue-drag-handle]), select, input, a')) return;
+
+  const rowEl = e.currentTarget as HTMLElement | null;
+  if (!rowEl) return;
+  const rect = rowEl.getBoundingClientRect();
+
+  pointerX = e.clientX;
+  pointerY = e.clientY;
+  pendingDrag = {
+    issueId: issue.id,
+    sourceGroupId: groupId,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    grabOffsetX: e.clientX - rect.left,
+    grabOffsetY: e.clientY - rect.top,
+    width: Math.min(rect.width, 720),
+    height: rect.height,
+  };
+}
+
+function onWindowPointerMove(e: PointerEvent) {
+  if (!pendingDrag || e.pointerId !== pendingDrag.pointerId) return;
+
+  pointerX = e.clientX;
+  pointerY = e.clientY;
+
+  if (!draggingIssueId.value) {
+    if (Math.hypot(e.clientX - pendingDrag.startX, e.clientY - pendingDrag.startY) < 5) return;
+
+    window.getSelection()?.removeAllRanges();
+    document.body.classList.add('kanban-dragging');
+
+    dragRowWidth.value = pendingDrag.width;
+    dragRowHeight.value = pendingDrag.height;
+    rowOriginX.value = Math.min(pendingDrag.grabOffsetX, pendingDrag.width - 24);
+    rowOriginY.value = pendingDrag.grabOffsetY;
+    draggingIssueId.value = pendingDrag.issueId;
+    hoverGroupId.value = pendingDrag.sourceGroupId;
+    rowLiftScale.value = 1;
+    isRowLifted.value = false;
+
+    requestAnimationFrame(() => {
+      if (draggingIssueId.value) isRowLifted.value = true;
+    });
+
+    stopDragLoop();
+    dragRafId = requestAnimationFrame(tickBacklogDrag);
+  }
+
+  rowFloatX.value = e.clientX - rowOriginX.value;
+  rowFloatY.value = e.clientY - rowOriginY.value;
+  updateHoveredGroup(e.clientX, e.clientY);
+}
+
+async function onWindowPointerUp(e: PointerEvent) {
+  if (!pendingDrag || e.pointerId !== pendingDrag.pointerId) return;
+
+  if (!draggingIssueId.value) {
+    pendingDrag = null;
+    return;
+  }
+
+  suppressRowClick = true;
+  window.setTimeout(() => {
+    suppressRowClick = false;
+  }, 60);
+
+  const issueId = pendingDrag.issueId;
+  const sourceGroup = pendingDrag.sourceGroupId;
+  const targetGroup = hoverGroupId.value;
+  resetBacklogDrag();
+
+  if (targetGroup && targetGroup !== sourceGroup) {
+    const issue = ws.projectIssues.find((i) => i.id === issueId);
+    if (issue) {
+      await assignIssueSprint(issue, targetGroup === '__backlog__' ? '' : targetGroup);
+    }
+  }
+}
+
+function onWindowPointerCancel(e: PointerEvent) {
+  if (pendingDrag?.pointerId === e.pointerId) {
+    resetBacklogDrag();
+  }
+}
+
+function onWindowKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && draggingIssueId.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    resetBacklogDrag();
+  }
+}
+
+function onRowClick(issueId: string) {
+  if (suppressRowClick || draggingIssueId.value) return;
+  ws.openIssueDetail(issueId);
 }
 
 async function submitQuickBacklog() {
@@ -178,10 +360,25 @@ async function submitQuickBacklog() {
     component: '',
   });
 }
+
+onMounted(() => {
+  window.addEventListener('pointermove', onWindowPointerMove);
+  window.addEventListener('pointerup', onWindowPointerUp);
+  window.addEventListener('pointercancel', onWindowPointerCancel);
+  window.addEventListener('keydown', onWindowKeyDown, true);
+});
+
+onUnmounted(() => {
+  resetBacklogDrag();
+  window.removeEventListener('pointermove', onWindowPointerMove);
+  window.removeEventListener('pointerup', onWindowPointerUp);
+  window.removeEventListener('pointercancel', onWindowPointerCancel);
+  window.removeEventListener('keydown', onWindowKeyDown, true);
+});
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-5 space-y-5">
+  <div ref="pageScrollRef" class="h-full overflow-y-auto p-5 space-y-5">
     <!-- Top Actions Bar -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -287,9 +484,13 @@ async function submitQuickBacklog() {
     <section
       v-for="sp in visibleSprints"
       :key="sp.id"
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1223] overflow-hidden"
-      @dragover.prevent
-      @drop="onGroupDrop($event, sp.id)"
+      :data-backlog-group="sp.id"
+      :class="[
+        'rounded-xl border bg-white dark:bg-[#0E1223] overflow-hidden transition-[border-color,box-shadow,background-color] duration-150',
+        draggingIssueId && hoverGroupId === sp.id
+          ? 'border-blue-500 ring-2 ring-blue-500/25 bg-blue-50/20 dark:bg-blue-950/15'
+          : 'border-slate-200 dark:border-slate-800',
+      ]"
     >
       <!-- Sprint Header -->
       <div
@@ -333,7 +534,6 @@ async function submitQuickBacklog() {
         </div>
 
         <div class="flex items-center gap-2">
-          <!-- Story Points Summary -->
           <span
             class="px-2 py-1 rounded-md text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
           >
@@ -387,12 +587,21 @@ async function submitQuickBacklog() {
         <div
           v-for="issue in issuesForSprint(sp.id)"
           :key="issue.id"
-          draggable="true"
-          class="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-          @dragstart="onRowDragStart($event, issue)"
-          @click="ws.openIssueDetail(issue.id)"
+          :class="[
+            'group flex items-center justify-between gap-3 px-4 py-2.5 cursor-grab active:cursor-grabbing select-none touch-none transition-colors',
+            draggingIssueId === issue.id
+              ? 'opacity-35 bg-blue-50/40 dark:bg-blue-950/20'
+              : 'hover:bg-slate-50 dark:hover:bg-slate-800/40',
+          ]"
+          @pointerdown="onRowPointerDown($event, issue, sp.id)"
+          @click="onRowClick(issue.id)"
         >
-          <div class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <GripVertical
+              data-issue-drag-handle
+              class="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 dark:text-slate-600 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+              aria-hidden="true"
+            />
             <IssueBadges kind="type" :value="issue.issueType" compact />
             <span class="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
               {{ issue.key }}
@@ -400,7 +609,7 @@ async function submitQuickBacklog() {
             <span
               :class="[
                 'text-xs font-medium truncate',
-                issue.status === 'done'
+                ws.isDoneStatus(issue.status)
                   ? 'line-through text-slate-400 dark:text-slate-500'
                   : 'text-slate-900 dark:text-slate-100',
               ]"
@@ -413,7 +622,6 @@ async function submitQuickBacklog() {
             <IssueBadges kind="priority" :value="issue.priority" compact />
             <IssueBadges kind="status" :value="issue.status" compact />
 
-            <!-- Quick Sprint Mover -->
             <select
               :value="issue.sprintId || ''"
               class="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-600 dark:text-slate-300 max-w-28 truncate"
@@ -432,8 +640,16 @@ async function submitQuickBacklog() {
           </div>
         </div>
 
+        <!-- Dashed Drop Slot Preview when dragging from another group -->
         <div
-          v-if="issuesForSprint(sp.id).length === 0"
+          v-if="draggingIssueId && hoverGroupId === sp.id && draggedIssue?.sprintId !== sp.id"
+          :style="{ height: `${dragRowHeight}px` }"
+          class="mx-3 my-2 rounded-lg border-2 border-dashed border-blue-400/75 bg-blue-500/[0.06] dark:border-blue-500/60 dark:bg-blue-400/[0.08]"
+          aria-hidden="true"
+        />
+
+        <div
+          v-if="issuesForSprint(sp.id).length === 0 && !(draggingIssueId && hoverGroupId === sp.id)"
           class="px-4 py-6 text-center text-xs text-slate-400 dark:text-slate-500"
         >
           {{ prefs.t.backlog.noIssuesInSprint }}
@@ -443,9 +659,13 @@ async function submitQuickBacklog() {
 
     <!-- Product Backlog Pool -->
     <section
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1223] overflow-hidden"
-      @dragover.prevent
-      @drop="onGroupDrop($event, '')"
+      data-backlog-group="__backlog__"
+      :class="[
+        'rounded-xl border bg-white dark:bg-[#0E1223] overflow-hidden transition-[border-color,box-shadow,background-color] duration-150',
+        draggingIssueId && hoverGroupId === '__backlog__'
+          ? 'border-blue-500 ring-2 ring-blue-500/25 bg-blue-50/20 dark:bg-blue-950/15'
+          : 'border-slate-200 dark:border-slate-800',
+      ]"
     >
       <div
         class="flex items-center justify-between px-4 py-3 bg-slate-50/90 dark:bg-[#11162A] border-b border-slate-200/80 dark:border-slate-800"
@@ -472,12 +692,21 @@ async function submitQuickBacklog() {
         <div
           v-for="issue in backlogIssues"
           :key="issue.id"
-          draggable="true"
-          class="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-          @dragstart="onRowDragStart($event, issue)"
-          @click="ws.openIssueDetail(issue.id)"
+          :class="[
+            'group flex items-center justify-between gap-3 px-4 py-2.5 cursor-grab active:cursor-grabbing select-none touch-none transition-colors',
+            draggingIssueId === issue.id
+              ? 'opacity-35 bg-blue-50/40 dark:bg-blue-950/20'
+              : 'hover:bg-slate-50 dark:hover:bg-slate-800/40',
+          ]"
+          @pointerdown="onRowPointerDown($event, issue, '__backlog__')"
+          @click="onRowClick(issue.id)"
         >
-          <div class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <GripVertical
+              data-issue-drag-handle
+              class="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 dark:text-slate-600 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+              aria-hidden="true"
+            />
             <IssueBadges kind="type" :value="issue.issueType" compact />
             <span class="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
               {{ issue.key }}
@@ -510,6 +739,14 @@ async function submitQuickBacklog() {
             <MemberAvatar :member="issue.assigneeId ? ws.memberMap[issue.assigneeId] : null" size="sm" />
           </div>
         </div>
+
+        <!-- Dashed Drop Slot Preview when dragging back into Backlog -->
+        <div
+          v-if="draggingIssueId && hoverGroupId === '__backlog__' && Boolean(draggedIssue?.sprintId)"
+          :style="{ height: `${dragRowHeight}px` }"
+          class="mx-3 my-2 rounded-lg border-2 border-dashed border-blue-400/75 bg-blue-500/[0.06] dark:border-blue-500/60 dark:bg-blue-400/[0.08]"
+          aria-hidden="true"
+        />
       </div>
 
       <!-- Inline Quick Add to Backlog -->
@@ -547,7 +784,7 @@ async function submitQuickBacklog() {
         <div class="grid grid-cols-2 gap-3 text-center">
           <div class="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900">
             <div class="text-lg font-bold text-emerald-700 dark:text-emerald-300">
-              {{ issuesForSprint(completingSprint.id).filter((i) => i.status === 'done').length }}
+              {{ issuesForSprint(completingSprint.id).filter((i) => ws.isDoneStatus(i.status)).length }}
             </div>
             <div class="text-[11px] text-emerald-700/80 dark:text-emerald-400">
               {{ prefs.t.backlog.CompletedCount }}
@@ -555,7 +792,7 @@ async function submitQuickBacklog() {
           </div>
           <div class="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
             <div class="text-lg font-bold text-amber-700 dark:text-amber-300">
-              {{ issuesForSprint(completingSprint.id).filter((i) => i.status !== 'done').length }}
+              {{ issuesForSprint(completingSprint.id).filter((i) => !ws.isDoneStatus(i.status)).length }}
             </div>
             <div class="text-[11px] text-amber-700/80 dark:text-amber-400">
               {{ prefs.t.backlog.UnfinishedCount }}
@@ -594,5 +831,47 @@ async function submitQuickBacklog() {
         </div>
       </div>
     </div>
+
+    <!-- Physical Floating Lifted Backlog/Sprint Row Overlay -->
+    <Teleport to="body">
+      <div
+        v-if="draggingIssueId && draggedIssue"
+        aria-hidden="true"
+        :style="{
+          width: `${dragRowWidth}px`,
+          transform: `translate3d(${rowFloatX}px, ${rowFloatY}px, 0)`,
+        }"
+        class="pointer-events-none fixed left-0 top-0 z-[120] will-change-transform"
+      >
+        <div
+          :style="{
+            transformOrigin: `${rowOriginX}px ${rowOriginY}px`,
+            transform: `scale(${rowLiftScale})`,
+          }"
+          :class="[
+            'flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 bg-white dark:bg-[#141A30] transition-shadow duration-150',
+            isRowLifted
+              ? 'border-blue-500 ring-2 ring-blue-500/20 shadow-[0_18px_36px_-10px_rgba(15,23,42,0.32)] dark:shadow-[0_20px_40px_-10px_rgba(0,0,0,0.72)]'
+              : 'border-slate-300 dark:border-slate-700 shadow-md',
+          ]"
+        >
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <GripVertical class="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <IssueBadges kind="type" :value="draggedIssue.issueType" compact />
+            <span class="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+              {{ draggedIssue.key }}
+            </span>
+            <span class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {{ draggedIssue.title }}
+            </span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <IssueBadges kind="priority" :value="draggedIssue.priority" compact />
+            <IssueBadges kind="status" :value="draggedIssue.status" compact />
+            <MemberAvatar :member="draggedIssue.assigneeId ? ws.memberMap[draggedIssue.assigneeId] : null" size="sm" />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>

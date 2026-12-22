@@ -131,10 +131,9 @@ async function quickStatusChange(id: string, status: string) {
                 @change="quickStatusChange(issue.id, ($event.target as HTMLSelectElement).value)"
               >
                 <option value="backlog">{{ prefs.t.status.backlog }}</option>
-                <option value="todo">{{ prefs.t.status.todo }}</option>
-                <option value="in_progress">{{ prefs.t.status.in_progress }}</option>
-                <option value="in_review">{{ prefs.t.status.in_review }}</option>
-                <option value="done">{{ prefs.t.status.done }}</option>
+                <option v-for="column in ws.projectBoardColumns" :key="column.status" :value="column.status">
+                  {{ ws.statusLabel(column.status) }}
+                </option>
               </select>
             </td>
             <td class="py-2.5 px-3.5 whitespace-nowrap">

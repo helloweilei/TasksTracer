@@ -13,6 +13,7 @@ import {
   ChevronsDown,
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
+import { useWorkspaceStore } from '@/stores/workspace';
 import type { IssuePriority, IssueStatus, IssueType } from '@/types/domain';
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const props = defineProps<{
 }>();
 
 const prefs = usePreferencesStore();
+const ws = useWorkspaceStore();
 
 const typeConfig = computed(() => {
   const v = props.value as IssueType;
@@ -107,36 +109,43 @@ const priorityConfig = computed(() => {
 
 const statusConfig = computed(() => {
   const v = props.value as IssueStatus;
+  if (ws.isDoneStatus(v)) {
+    return {
+      label: ws.statusLabel(v),
+      dot: 'bg-emerald-500',
+      cls: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/70',
+    };
+  }
   switch (v) {
-    case 'done':
-      return {
-        label: prefs.t.status.done,
-        dot: 'bg-emerald-500',
-        cls: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/70',
-      };
     case 'in_review':
       return {
-        label: prefs.t.status.in_review,
+        label: ws.statusLabel(v),
         dot: 'bg-violet-500',
         cls: 'bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-950/70 dark:text-violet-300 dark:border-violet-800/70',
       };
     case 'in_progress':
       return {
-        label: prefs.t.status.in_progress,
+        label: ws.statusLabel(v),
         dot: 'bg-blue-500',
         cls: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/70 dark:text-blue-300 dark:border-blue-800/70',
       };
     case 'todo':
       return {
-        label: prefs.t.status.todo,
+        label: ws.statusLabel(v),
         dot: 'bg-slate-500',
         cls: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
       };
-    default:
+    case 'backlog':
       return {
-        label: prefs.t.status.backlog,
+        label: ws.statusLabel(v),
         dot: 'bg-slate-400',
         cls: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800',
+      };
+    default:
+      return {
+        label: ws.statusLabel(v),
+        dot: 'bg-cyan-500',
+        cls: 'bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/70 dark:text-cyan-300 dark:border-cyan-800/70',
       };
   }
 });
