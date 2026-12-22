@@ -29,6 +29,14 @@ pub fn init_connection(db_path: &Path) -> Result<Connection, String> {
 }
 
 pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
+    let project_members_table_exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_members')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
     conn.execute_batch(
         "
         PRAGMA journal_mode = WAL;
@@ -54,6 +62,17 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS project_members (
+            project_id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            added_at TEXT NOT NULL,
+            PRIMARY KEY (project_id, member_id),
+            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+            FOREIGN KEY(member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_project_members_member ON project_members(member_id);
 
         CREATE TABLE IF NOT EXISTS sprints (
             id TEXT PRIMARY KEY,
@@ -149,6 +168,16 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
     if count == 0 {
         seed_demo_data(conn)?;
     }
+
+    if !project_members_table_exists {
+        conn.execute(
+            "INSERT OR IGNORE INTO project_members (project_id, member_id, added_at)
+             SELECT p.id, m.id, p.created_at FROM projects p CROSS JOIN members m",
+            [],
+        )
+        .map_err(|e| format!("Failed to migrate project memberships: {e}"))?;
+    }
+
     Ok(())
 }
 
@@ -766,6 +795,101 @@ pub fn create_member(conn: &Connection, input: CreateMemberInput) -> Result<Memb
     })
 }
 
+pub fn update_member(conn: &Connection, input: UpdateMemberInput) -> Result<Member, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("Member name cannot be empty".into());
+    }
+
+    let changed = conn
+        .execute(
+            "UPDATE members SET name = ?1, email = ?2, role = ?3, avatar_color = ?4 WHERE id = ?5",
+            params![
+                name,
+                input.email.trim(),
+                input.role.trim(),
+                input.avatar_color,
+                input.id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("Member not found".into());
+    }
+
+    conn.query_row(
+        "SELECT id, name, email, role, avatar_color, created_at FROM members WHERE id = ?1",
+        params![input.id],
+        |r| {
+            Ok(Member {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                email: r.get(2)?,
+                role: r.get(3)?,
+                avatar_color: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn delete_member(conn: &Connection, member_id: &str) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let count: i64 = tx
+        .query_row("SELECT COUNT(*) FROM members", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if count <= 1 {
+        return Err("At least one member must remain".into());
+    }
+
+    let updated_at = now_iso();
+    tx.execute(
+        "UPDATE projects SET lead_id = NULL, updated_at = ?1 WHERE lead_id = ?2",
+        params![updated_at, member_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE issues
+         SET assignee_id = CASE WHEN assignee_id = ?1 THEN NULL ELSE assignee_id END,
+             reporter_id = CASE WHEN reporter_id = ?1 THEN NULL ELSE reporter_id END,
+             updated_at = ?2
+         WHERE assignee_id = ?1 OR reporter_id = ?1",
+        params![member_id, updated_at],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let changed = tx
+        .execute("DELETE FROM members WHERE id = ?1", params![member_id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("Member not found".into());
+    }
+
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn list_project_member_ids(conn: &Connection, project_id: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT member_id FROM project_members WHERE project_id = ?1 ORDER BY added_at ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![project_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string());
+    rows
+}
+
+fn get_project(conn: &Connection, project_id: &str) -> Result<Project, String> {
+    list_projects(conn)?
+        .into_iter()
+        .find(|project| project.id == project_id)
+        .ok_or_else(|| format!("Project not found: {project_id}"))
+}
+
 pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, String> {
     let mut stmt = conn
         .prepare(
@@ -782,14 +906,23 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, String> {
                 description: r.get(3)?,
                 category: r.get(4)?,
                 lead_id: r.get(5)?,
+                member_ids: Vec::new(),
                 next_issue_num: r.get(6)?,
                 created_at: r.get(7)?,
                 updated_at: r.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())
+    let mut projects = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+
+    for project in &mut projects {
+        project.member_ids = list_project_member_ids(conn, &project.id)?;
+    }
+
+    Ok(projects)
 }
 
 pub fn create_project(conn: &Connection, input: CreateProjectInput) -> Result<Project, String> {
@@ -810,53 +943,107 @@ pub fn create_project(conn: &Connection, input: CreateProjectInput) -> Result<Pr
 
     let id = format!("p-{}", Uuid::new_v4());
     let ts = now_iso();
-    conn.execute(
+    let lead_id = input.lead_id.filter(|value| !value.trim().is_empty());
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
         "INSERT INTO projects (id, key, name, description, category, lead_id, next_issue_num, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7)",
-        params![id, key, name, input.description.trim(), input.category.trim(), input.lead_id, ts],
+        params![id, key, name, input.description.trim(), input.category.trim(), lead_id, ts],
     )
     .map_err(|e| format!("Failed to create project (key may already exist): {e}"))?;
 
-    Ok(Project {
-        id,
-        key,
-        name,
-        description: input.description.trim().to_string(),
-        category: input.category.trim().to_string(),
-        lead_id: input.lead_id,
-        next_issue_num: 1,
-        created_at: ts.clone(),
-        updated_at: ts,
-    })
+    if let Some(member_id) = &lead_id {
+        tx.execute(
+            "INSERT INTO project_members (project_id, member_id, added_at) VALUES (?1, ?2, ?3)",
+            params![id, member_id, ts],
+        )
+        .map_err(|e| format!("Failed to add project lead as member: {e}"))?;
+    }
+
+    tx.commit().map_err(|e| e.to_string())?;
+    get_project(conn, &id)
 }
 
 pub fn update_project(conn: &Connection, input: UpdateProjectInput) -> Result<Project, String> {
     let ts = now_iso();
     let lead = input.lead_id.filter(|s| !s.trim().is_empty());
-    conn.execute(
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let changed = tx
+        .execute(
         "UPDATE projects SET name = ?1, description = ?2, category = ?3, lead_id = ?4, updated_at = ?5 WHERE id = ?6",
         params![input.name.trim(), input.description.trim(), input.category.trim(), lead, ts, input.id],
     )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("Project not found: {}", input.id));
+    }
+
+    if let Some(member_id) = &lead {
+        tx.execute(
+            "INSERT OR IGNORE INTO project_members (project_id, member_id, added_at) VALUES (?1, ?2, ?3)",
+            params![input.id, member_id, ts],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    tx.commit().map_err(|e| e.to_string())?;
+    get_project(conn, &input.id)
+}
+
+pub fn add_project_member(
+    conn: &Connection,
+    project_id: &str,
+    member_id: &str,
+) -> Result<Project, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let updated_at = now_iso();
+    tx.execute(
+        "INSERT OR IGNORE INTO project_members (project_id, member_id, added_at) VALUES (?1, ?2, ?3)",
+        params![project_id, member_id, updated_at],
+    )
+    .map_err(|e| format!("Failed to add project member: {e}"))?;
+    tx.execute(
+        "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+        params![updated_at, project_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    get_project(conn, project_id)
+}
+
+pub fn remove_project_member(
+    conn: &Connection,
+    project_id: &str,
+    member_id: &str,
+) -> Result<Project, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let project_exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+            params![project_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !project_exists {
+        return Err(format!("Project not found: {project_id}"));
+    }
+
+    tx.execute(
+        "DELETE FROM project_members WHERE project_id = ?1 AND member_id = ?2",
+        params![project_id, member_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE projects
+         SET lead_id = CASE WHEN lead_id = ?2 THEN NULL ELSE lead_id END,
+             updated_at = ?3
+         WHERE id = ?1",
+        params![project_id, member_id, now_iso()],
+    )
     .map_err(|e| e.to_string())?;
 
-    conn.query_row(
-        "SELECT id, key, name, description, category, lead_id, next_issue_num, created_at, updated_at FROM projects WHERE id = ?1",
-        params![input.id],
-        |r| {
-            Ok(Project {
-                id: r.get(0)?,
-                key: r.get(1)?,
-                name: r.get(2)?,
-                description: r.get(3)?,
-                category: r.get(4)?,
-                lead_id: r.get(5)?,
-                next_issue_num: r.get(6)?,
-                created_at: r.get(7)?,
-                updated_at: r.get(8)?,
-            })
-        },
-    )
-    .map_err(|e| format!("Project not found: {e}"))
+    tx.commit().map_err(|e| e.to_string())?;
+    get_project(conn, project_id)
 }
 
 pub fn delete_project(conn: &Connection, project_id: &str) -> Result<(), String> {
@@ -1773,7 +1960,7 @@ pub fn export_backup(conn: &Connection) -> Result<BackupBundle, String> {
     let activities = list_recent_activities(conn, None, 1000)?;
 
     Ok(BackupBundle {
-        version: "1.0".into(),
+        version: "1.1".into(),
         exported_at: now_iso(),
         members,
         projects,
@@ -1792,6 +1979,12 @@ pub fn import_backup(
     if bundle.projects.is_empty() {
         return Err("Backup contains no projects".into());
     }
+    let legacy_backup = bundle.version == "1.0";
+    let legacy_member_ids: Vec<String> = bundle
+        .members
+        .iter()
+        .map(|member| member.id.clone())
+        .collect();
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
     tx.execute_batch(
@@ -1817,12 +2010,30 @@ pub fn import_backup(
     }
 
     for p in bundle.projects {
+        let project_id = p.id.clone();
+        let mut member_ids = if legacy_backup && p.member_ids.is_empty() {
+            legacy_member_ids.clone()
+        } else {
+            p.member_ids.clone()
+        };
+        if let Some(lead_id) = p.lead_id.as_ref() {
+            if !member_ids.contains(lead_id) {
+                member_ids.push(lead_id.clone());
+            }
+        }
         tx.execute(
             "INSERT INTO projects (id, key, name, description, category, lead_id, next_issue_num, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![p.id, p.key, p.name, p.description, p.category, p.lead_id, p.next_issue_num, p.created_at, p.updated_at],
         )
         .map_err(|e| e.to_string())?;
+        for member_id in member_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO project_members (project_id, member_id, added_at) VALUES (?1, ?2, ?3)",
+                params![project_id, member_id, now_iso()],
+            )
+            .map_err(|e| format!("Failed to restore project membership: {e}"))?;
+        }
     }
 
     for s in bundle.sprints {
@@ -2002,5 +2213,75 @@ mod tests {
         let backup = export_backup(&conn).expect("export");
         let restored = import_backup(&conn, backup).expect("import");
         assert!(restored.issues.iter().any(|i| i.key == "TT-14"));
+    }
+
+    #[test]
+    fn test_member_crud_and_project_memberships() {
+        let conn = Connection::open_in_memory().expect("in memory db");
+        init_schema_and_seed(&conn).expect("init & seed");
+
+        let created = create_member(
+            &conn,
+            CreateMemberInput {
+                name: "Test Member".into(),
+                email: "test.member@example.com".into(),
+                role: "Engineer".into(),
+                avatar_color: Some("#123456".into()),
+            },
+        )
+        .expect("create member");
+        let updated = update_member(
+            &conn,
+            UpdateMemberInput {
+                id: created.id.clone(),
+                name: "Updated Member".into(),
+                email: "updated.member@example.com".into(),
+                role: "Designer".into(),
+                avatar_color: "#654321".into(),
+            },
+        )
+        .expect("update member");
+        assert_eq!(updated.name, "Updated Member");
+        assert_eq!(updated.role, "Designer");
+
+        let project = add_project_member(&conn, "p-tt", &created.id).expect("add project member");
+        assert!(project.member_ids.contains(&created.id));
+
+        let backup = export_backup(&conn).expect("export membership backup");
+        let restored = import_backup(&conn, backup).expect("restore membership backup");
+        assert!(restored
+            .projects
+            .iter()
+            .find(|project| project.id == "p-tt")
+            .expect("restored project")
+            .member_ids
+            .contains(&created.id));
+
+        let mut legacy_backup = export_backup(&conn).expect("export legacy backup");
+        legacy_backup.version = "1.0".into();
+        for project in &mut legacy_backup.projects {
+            project.member_ids.clear();
+        }
+        let legacy_member_count = legacy_backup.members.len();
+        let restored = import_backup(&conn, legacy_backup).expect("restore legacy backup");
+        assert_eq!(
+            restored
+                .projects
+                .iter()
+                .find(|project| project.id == "p-tt")
+                .expect("legacy project")
+                .member_ids
+                .len(),
+            legacy_member_count
+        );
+
+        let removed =
+            remove_project_member(&conn, "p-tt", &created.id).expect("remove project member");
+        assert!(!removed.member_ids.contains(&created.id));
+        delete_member(&conn, &created.id).expect("delete member");
+        assert!(!list_members(&conn)
+            .expect("list members")
+            .iter()
+            .any(|member| member.id == created.id));
     }
 }

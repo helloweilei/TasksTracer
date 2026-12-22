@@ -15,6 +15,7 @@ import type {
   Project,
   Sprint,
   UpdateIssueInput,
+  UpdateMemberInput,
   UpdateProjectInput,
   UpdateSprintInput,
   Worklog,
@@ -53,6 +54,7 @@ function buildWebSeedBundle(): BackupBundle {
       description: '基于 Tauri v2 + Rust + Vue 3 构建的本地优先敏捷研发项目管理与缺陷追踪平台',
       category: 'Software',
       leadId: 'u-2',
+      memberIds: members.map((member) => member.id),
       nextIssueNum: 14,
       createdAt: '2026-12-01T09:05:00Z',
       updatedAt: '2026-12-20T08:30:00Z',
@@ -64,6 +66,7 @@ function buildWebSeedBundle(): BackupBundle {
       description: '跨平台自动化构建流水线、签名分发与性能监控基础设施',
       category: 'Infrastructure',
       leadId: 'u-5',
+      memberIds: members.map((member) => member.id),
       nextIssueNum: 4,
       createdAt: '2026-12-03T10:00:00Z',
       updatedAt: '2026-12-19T17:00:00Z',
@@ -280,7 +283,7 @@ function buildWebSeedBundle(): BackupBundle {
   ];
 
   return {
-    version: '1.0',
+    version: '1.1',
     exportedAt: nowIso(),
     members,
     projects,
@@ -298,7 +301,9 @@ function readWebDb(): BackupBundle {
     if (raw) {
       const parsed = JSON.parse(raw) as BackupBundle;
       if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
-        return parsed;
+        const normalized = normalizeProjectMemberships(parsed);
+        if (normalized !== parsed) writeWebDb(normalized);
+        return normalized;
       }
     }
   } catch {
@@ -311,6 +316,18 @@ function readWebDb(): BackupBundle {
 
 function writeWebDb(db: BackupBundle): void {
   localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(db));
+}
+
+function normalizeProjectMemberships(bundle: BackupBundle): BackupBundle {
+  if (bundle.projects.every((project) => Array.isArray(project.memberIds))) return bundle;
+  const allMemberIds = (Array.isArray(bundle.members) ? bundle.members : []).map((member) => member.id);
+  return {
+    ...bundle,
+    projects: bundle.projects.map((project) => ({
+      ...project,
+      memberIds: Array.isArray(project.memberIds) ? project.memberIds : allMemberIds,
+    })),
+  };
 }
 
 export const api = {
@@ -346,6 +363,48 @@ export const api = {
     return m;
   },
 
+  async updateMember(input: UpdateMemberInput): Promise<Member> {
+    if (isTauriRuntime()) {
+      return invoke<Member>('update_member_cmd', { input });
+    }
+    const db = readWebDb();
+    const idx = db.members.findIndex((member) => member.id === input.id);
+    if (idx < 0) throw new Error('Member not found');
+    const updated: Member = {
+      ...db.members[idx],
+      name: input.name.trim(),
+      email: input.email.trim(),
+      role: input.role.trim(),
+      avatarColor: input.avatarColor,
+    };
+    db.members[idx] = updated;
+    writeWebDb(db);
+    return updated;
+  },
+
+  async deleteMember(memberId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('delete_member_cmd', { memberId });
+    }
+    const db = readWebDb();
+    if (db.members.length <= 1) throw new Error('At least one member must remain');
+    const exists = db.members.some((member) => member.id === memberId);
+    if (!exists) throw new Error('Member not found');
+
+    db.members = db.members.filter((member) => member.id !== memberId);
+    db.projects = db.projects.map((project) => ({
+      ...project,
+      memberIds: project.memberIds.filter((id) => id !== memberId),
+      leadId: project.leadId === memberId ? null : project.leadId,
+    }));
+    db.issues = db.issues.map((issue) => ({
+      ...issue,
+      assigneeId: issue.assigneeId === memberId ? null : issue.assigneeId,
+      reporterId: issue.reporterId === memberId ? null : issue.reporterId,
+    }));
+    writeWebDb(db);
+  },
+
   async createProject(input: CreateProjectInput): Promise<Project> {
     if (isTauriRuntime()) {
       return invoke<Project>('create_project_cmd', { input });
@@ -366,6 +425,7 @@ export const api = {
       description: input.description.trim(),
       category: input.category,
       leadId: input.leadId || null,
+      memberIds: input.leadId ? [input.leadId] : [],
       nextIssueNum: 1,
       createdAt: ts,
       updatedAt: ts,
@@ -390,9 +450,44 @@ export const api = {
       leadId: input.leadId || null,
       updatedAt: nowIso(),
     };
+    if (updated.leadId && !updated.memberIds.includes(updated.leadId)) {
+      updated.memberIds.push(updated.leadId);
+    }
     db.projects[idx] = updated;
     writeWebDb(db);
     return updated;
+  },
+
+  async addProjectMember(projectId: string, memberId: string): Promise<Project> {
+    if (isTauriRuntime()) {
+      return invoke<Project>('add_project_member_cmd', { projectId, memberId });
+    }
+    const db = readWebDb();
+    const idx = db.projects.findIndex((project) => project.id === projectId);
+    if (idx < 0) throw new Error('Project not found');
+    if (!db.members.some((member) => member.id === memberId)) throw new Error('Member not found');
+    const project = db.projects[idx];
+    if (!project.memberIds.includes(memberId)) {
+      project.memberIds.push(memberId);
+      project.updatedAt = nowIso();
+      writeWebDb(db);
+    }
+    return project;
+  },
+
+  async removeProjectMember(projectId: string, memberId: string): Promise<Project> {
+    if (isTauriRuntime()) {
+      return invoke<Project>('remove_project_member_cmd', { projectId, memberId });
+    }
+    const db = readWebDb();
+    const idx = db.projects.findIndex((project) => project.id === projectId);
+    if (idx < 0) throw new Error('Project not found');
+    const project = db.projects[idx];
+    project.memberIds = project.memberIds.filter((id) => id !== memberId);
+    if (project.leadId === memberId) project.leadId = null;
+    project.updatedAt = nowIso();
+    writeWebDb(db);
+    return project;
   },
 
   async deleteProject(projectId: string): Promise<void> {
@@ -809,7 +904,7 @@ export const api = {
     if (!parsed || !Array.isArray(parsed.projects) || parsed.projects.length === 0) {
       throw new Error('Invalid backup file: no projects found');
     }
-    writeWebDb(parsed);
+    writeWebDb(normalizeProjectMemberships(parsed));
     return this.bootstrapWorkspace();
   },
 };

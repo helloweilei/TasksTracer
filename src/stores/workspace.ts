@@ -20,6 +20,7 @@ import type {
   Sprint,
   ToastItem,
   UpdateIssueInput,
+  UpdateMemberInput,
   UpdateProjectInput,
   UpdateSprintInput,
 } from '@/types/domain';
@@ -463,6 +464,32 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  async function addProjectMember(projectId: string, memberId: string): Promise<boolean> {
+    try {
+      const project = await api.addProjectMember(projectId, memberId);
+      const idx = projects.value.findIndex((item) => item.id === project.id);
+      if (idx >= 0) projects.value[idx] = project;
+      pushToast(`${memberMap.value[memberId]?.name || memberId} added to project`);
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
+  async function removeProjectMember(projectId: string, memberId: string): Promise<boolean> {
+    try {
+      const project = await api.removeProjectMember(projectId, memberId);
+      const idx = projects.value.findIndex((item) => item.id === project.id);
+      if (idx >= 0) projects.value[idx] = project;
+      pushToast(`${memberMap.value[memberId]?.name || memberId} removed from project`);
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
   async function deleteProject(projectId: string) {
     if (projects.value.length <= 1) {
       pushToast('At least one project must be kept.', 'error');
@@ -488,6 +515,49 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     } catch (err) {
       pushToast(String(err), 'error');
       return null;
+    }
+  }
+
+  async function updateMember(input: UpdateMemberInput) {
+    try {
+      const member = await api.updateMember(input);
+      const idx = members.value.findIndex((item) => item.id === member.id);
+      if (idx >= 0) members.value[idx] = member;
+      pushToast(member.name);
+      return member;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return null;
+    }
+  }
+
+  async function deleteMember(memberId: string): Promise<boolean> {
+    if (members.value.length <= 1) {
+      pushToast('At least one member must remain.', 'error');
+      return false;
+    }
+
+    try {
+      await api.deleteMember(memberId);
+      members.value = members.value.filter((member) => member.id !== memberId);
+      projects.value = projects.value.map((project) => ({
+        ...project,
+        memberIds: project.memberIds.filter((id) => id !== memberId),
+        leadId: project.leadId === memberId ? null : project.leadId,
+      }));
+      issues.value = issues.value.map((issue) => ({
+        ...issue,
+        assigneeId: issue.assigneeId === memberId ? null : issue.assigneeId,
+        reporterId: issue.reporterId === memberId ? null : issue.reporterId,
+      }));
+      if (prefs.currentUserId === memberId) {
+        prefs.currentUserId = members.value[0]?.id || '';
+      }
+      pushToast('Member deleted');
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
     }
   }
 
@@ -557,8 +627,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     deleteSprint,
     createProject,
     updateProject,
+    addProjectMember,
+    removeProjectMember,
     deleteProject,
     createMember,
+    updateMember,
+    deleteMember,
     exportBackup,
     importBackup,
   };

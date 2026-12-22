@@ -74,8 +74,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap_workspace,
             commands::create_member_cmd,
+            commands::update_member_cmd,
+            commands::delete_member_cmd,
             commands::create_project_cmd,
             commands::update_project_cmd,
+            commands::add_project_member_cmd,
+            commands::remove_project_member_cmd,
             commands::delete_project_cmd,
             commands::create_sprint_cmd,
             commands::update_sprint_cmd,

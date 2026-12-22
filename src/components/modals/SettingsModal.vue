@@ -1,20 +1,37 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Database, Download, Upload, X } from 'lucide-vue-next';
+import { Database, Download, Pencil, Search, Trash2, Upload, UserRound, X } from 'lucide-vue-next';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { isTauriRuntime } from '@/services/api';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
+import MemberAvatar from '@/components/common/MemberAvatar.vue';
+import type { Member } from '@/types/domain';
 
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 
-const activeTab = ref('backup');
+const activeTab = ref<'backup' | 'members'>('backup');
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const tabs = computed(() => [
-  { id: 'backup', label: prefs.t.settings.backupTab, icon: Database },
+  { id: 'backup' as const, label: prefs.t.settings.backupTab, icon: Database },
+  { id: 'members' as const, label: prefs.t.settings.membersTab, icon: UserRound },
 ]);
+const memberSearch = ref('');
+const memberName = ref('');
+const memberEmail = ref('');
+const memberRole = ref('Engineer');
+const memberColor = ref('#2563EB');
+const editingMemberId = ref<string | null>(null);
+const pendingDeleteMemberId = ref<string | null>(null);
+const filteredMembers = computed(() => {
+  const query = memberSearch.value.trim().toLocaleLowerCase();
+  if (!query) return ws.members;
+  return ws.members.filter((member) =>
+    [member.name, member.email, member.role].some((value) => value.toLocaleLowerCase().includes(query)),
+  );
+});
 
 async function handleExportJson() {
   try {
@@ -75,6 +92,50 @@ async function onWebFileSelected(event: Event) {
   } finally {
     input.value = '';
   }
+}
+
+function resetMemberForm() {
+  memberName.value = '';
+  memberEmail.value = '';
+  memberRole.value = 'Engineer';
+  memberColor.value = '#2563EB';
+  editingMemberId.value = null;
+}
+
+function startEditingMember(member: Member) {
+  memberName.value = member.name;
+  memberEmail.value = member.email;
+  memberRole.value = member.role;
+  memberColor.value = member.avatarColor;
+  editingMemberId.value = member.id;
+  pendingDeleteMemberId.value = null;
+}
+
+async function handleMemberSubmit() {
+  const input = {
+    name: memberName.value.trim(),
+    email: memberEmail.value.trim(),
+    role: memberRole.value.trim(),
+    avatarColor: memberColor.value,
+  };
+  if (!input.name || !input.role) return;
+
+  const saved = editingMemberId.value
+    ? await ws.updateMember({ id: editingMemberId.value, ...input })
+    : await ws.createMember(input);
+  if (saved) resetMemberForm();
+}
+
+async function confirmMemberDelete(memberId: string) {
+  const deleted = await ws.deleteMember(memberId);
+  if (deleted) {
+    pendingDeleteMemberId.value = null;
+    if (editingMemberId.value === memberId) resetMemberForm();
+  }
+}
+
+async function deletePendingMember() {
+  if (pendingDeleteMemberId.value) await confirmMemberDelete(pendingDeleteMemberId.value);
 }
 </script>
 
@@ -172,6 +233,149 @@ async function onWebFileSelected(event: Event) {
                 @change="onWebFileSelected"
               />
             </div>
+          </section>
+
+          <section
+            v-else-if="activeTab === 'members'"
+            id="settings-panel-members"
+            role="tabpanel"
+            aria-labelledby="settings-tab-members"
+            class="space-y-4"
+          >
+            <div class="flex items-center gap-2">
+              <UserRound class="h-4 w-4 text-blue-500" aria-hidden="true" />
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {{ prefs.t.settings.teamMembers }}
+              </h3>
+            </div>
+
+            <form
+              class="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 dark:border-slate-800 p-3 sm:grid-cols-2"
+              @submit.prevent="handleMemberSubmit"
+            >
+              <input
+                v-model="memberName"
+                type="text"
+                required
+                :placeholder="prefs.t.settings.memberName"
+                class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <input
+                v-model="memberEmail"
+                type="email"
+                :placeholder="prefs.t.settings.memberEmail"
+                class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <input
+                v-model="memberRole"
+                type="text"
+                required
+                :placeholder="prefs.t.settings.memberRole"
+                class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <div class="flex items-center gap-2">
+                <input
+                  v-model="memberColor"
+                  type="color"
+                  :aria-label="prefs.t.settings.memberColor"
+                  class="h-8 w-10 rounded border border-slate-200 bg-transparent p-0.5 dark:border-slate-700"
+                />
+                <button
+                  type="submit"
+                  class="flex-1 rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  {{ editingMemberId ? prefs.t.settings.updateMember : prefs.t.settings.addMember }}
+                </button>
+                <button
+                  v-if="editingMemberId"
+                  type="button"
+                  class="rounded-md border border-slate-200 px-3 py-2 text-xs dark:border-slate-700"
+                  @click="resetMemberForm"
+                >
+                  {{ prefs.t.settings.cancelMemberEdit }}
+                </button>
+              </div>
+            </form>
+
+            <div class="relative">
+              <Search
+                class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                v-model="memberSearch"
+                type="search"
+                :placeholder="prefs.t.settings.searchMembers"
+                class="w-full rounded-md border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div
+              v-if="pendingDeleteMemberId"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200"
+              role="alert"
+            >
+              <span>{{ prefs.t.settings.confirmDeleteMember }}</span>
+              <div class="flex gap-2">
+                <button
+                  type="button"
+                  class="rounded-md bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
+                  @click="deletePendingMember"
+                >
+                  {{ prefs.t.settings.deleteMember }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md border border-rose-300 px-3 py-1.5 dark:border-rose-800"
+                  @click="pendingDeleteMemberId = null"
+                >
+                  {{ prefs.t.issue.cancel }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="filteredMembers.length" class="space-y-2">
+              <article
+                v-for="member in filteredMembers"
+                :key="member.id"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 p-3"
+              >
+                <div class="flex min-w-0 items-center gap-3">
+                  <MemberAvatar :member="member" size="md" />
+                  <div class="min-w-0">
+                    <div class="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {{ member.name }}
+                    </div>
+                    <div class="truncate text-[11px] text-slate-500">
+                      {{ member.role }} · {{ member.email }}
+                    </div>
+                  </div>
+                </div>
+                <div class="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    :aria-label="`${prefs.t.settings.editMember}: ${member.name}`"
+                    class="rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800"
+                    @click="startEditingMember(member)"
+                  >
+                    <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    :aria-label="`${prefs.t.settings.deleteMember}: ${member.name}`"
+                    :title="ws.members.length <= 1 ? prefs.t.settings.atLeastOneMember : undefined"
+                    :disabled="ws.members.length <= 1"
+                    class="rounded-md p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-rose-950/40"
+                    @click="pendingDeleteMemberId = member.id"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </article>
+            </div>
+            <p v-else class="rounded-lg border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500 dark:border-slate-700">
+              {{ prefs.t.settings.noMembersFound }}
+            </p>
           </section>
         </main>
       </div>

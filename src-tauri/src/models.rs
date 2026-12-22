@@ -22,6 +22,16 @@ pub struct CreateMemberInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateMemberInput {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub role: String,
+    pub avatar_color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
     pub key: String,
@@ -29,6 +39,8 @@ pub struct Project {
     pub description: String,
     pub category: String,
     pub lead_id: Option<String>,
+    #[serde(default)]
+    pub member_ids: Vec<String>,
     pub next_issue_num: i64,
     pub created_at: String,
     pub updated_at: String,

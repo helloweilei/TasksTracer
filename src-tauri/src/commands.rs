@@ -27,6 +27,21 @@ pub fn create_member_cmd(
 }
 
 #[tauri::command]
+pub fn update_member_cmd(
+    state: State<'_, DbState>,
+    input: UpdateMemberInput,
+) -> Result<Member, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::update_member(&conn, input)
+}
+
+#[tauri::command]
+pub fn delete_member_cmd(state: State<'_, DbState>, member_id: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::delete_member(&conn, &member_id)
+}
+
+#[tauri::command]
 pub fn create_project_cmd(
     state: State<'_, DbState>,
     input: CreateProjectInput,
@@ -42,6 +57,26 @@ pub fn update_project_cmd(
 ) -> Result<Project, String> {
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     db::update_project(&conn, input)
+}
+
+#[tauri::command]
+pub fn add_project_member_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    member_id: String,
+) -> Result<Project, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::add_project_member(&conn, &project_id, &member_id)
+}
+
+#[tauri::command]
+pub fn remove_project_member_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    member_id: String,
+) -> Result<Project, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::remove_project_member(&conn, &project_id, &member_id)
 }
 
 #[tauri::command]

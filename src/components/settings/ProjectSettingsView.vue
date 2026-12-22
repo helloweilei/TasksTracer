@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { UserPlus, Trash2, Save } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { Search, UserMinus, Save, Trash2 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
@@ -13,12 +13,22 @@ const projCategory = ref<string>('Software');
 const projLead = ref<string>('');
 const projDesc = ref<string>('');
 
-const memberName = ref<string>('');
-const memberEmail = ref<string>('');
-const memberRole = ref<string>('Engineer');
-const memberColor = ref<string>('#2563EB');
-
 const confirmProjectDelete = ref<boolean>(false);
+const projectMemberSearch = ref('');
+const projectMembers = computed(() => {
+  const memberIds = new Set(ws.currentProject?.memberIds || []);
+  return ws.members.filter((member) => memberIds.has(member.id));
+});
+const matchingMembers = computed(() => {
+  const query = projectMemberSearch.value.trim().toLocaleLowerCase();
+  return ws.members.filter((member) => {
+    const alreadyAdded = ws.currentProject?.memberIds.includes(member.id);
+    const matchesQuery =
+      !query ||
+      [member.name, member.email, member.role].some((value) => value.toLocaleLowerCase().includes(query));
+    return !alreadyAdded && matchesQuery;
+  });
+});
 
 watch(
   () => ws.currentProject,
@@ -45,18 +55,16 @@ async function saveProjectConfig() {
   });
 }
 
-async function handleAddMember() {
-  if (!memberName.value.trim()) return;
-  const created = await ws.createMember({
-    name: memberName.value.trim(),
-    email: memberEmail.value.trim() || `${memberName.value.trim().toLowerCase().replace(/\s+/g, '.')}@team.local`,
-    role: memberRole.value.trim() || 'Engineer',
-    avatarColor: memberColor.value,
-  });
-  if (created) {
-    memberName.value = '';
-    memberEmail.value = '';
-  }
+async function addProjectMember(memberId: string) {
+  const projectId = ws.currentProject?.id;
+  if (!projectId) return;
+  if (await ws.addProjectMember(projectId, memberId)) projectMemberSearch.value = '';
+}
+
+async function removeProjectMember(memberId: string) {
+  const projectId = ws.currentProject?.id;
+  if (!projectId) return;
+  await ws.removeProjectMember(projectId, memberId);
 }
 
 </script>
@@ -116,7 +124,8 @@ async function handleAddMember() {
               v-model="projLead"
               class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
             >
-              <option v-for="m in ws.members" :key="m.id" :value="m.id">{{ m.name }}</option>
+              <option value="">{{ prefs.t.issue.none }}</option>
+              <option v-for="m in projectMembers" :key="m.id" :value="m.id">{{ m.name }}</option>
             </select>
           </div>
         </div>
@@ -135,57 +144,78 @@ async function handleAddMember() {
 
       <!-- Team Members Management -->
       <section class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1223] p-5 space-y-4">
-        <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.settings.teamMembers }}</h2>
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.settings.teamMembers }}</h2>
+          <span class="text-[11px] text-slate-500">{{ projectMembers.length }}</span>
+        </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+        <div class="relative">
+          <Search
+            class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            aria-hidden="true"
+          />
+          <input
+            v-model="projectMemberSearch"
+            type="search"
+            :placeholder="prefs.t.settings.searchProjectMember"
+            class="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-8 pr-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+          />
           <div
-            v-for="m in ws.members"
-            :key="m.id"
-            class="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#11162A]"
+            v-if="projectMemberSearch.trim()"
+            class="absolute left-0 right-0 top-full z-10 mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#14192D]"
           >
-            <MemberAvatar :member="m" size="md" />
-            <div class="min-w-0">
-              <div class="font-semibold text-slate-900 dark:text-slate-100 truncate">{{ m.name }}</div>
-              <div class="text-[11px] text-slate-500 truncate">{{ m.role }} · {{ m.email }}</div>
-            </div>
+            <button
+              v-for="member in matchingMembers"
+              :key="member.id"
+              type="button"
+              class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              @click="addProjectMember(member.id)"
+            >
+              <MemberAvatar :member="member" size="sm" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-medium text-slate-800 dark:text-slate-100">
+                  {{ member.name }}
+                </span>
+                <span class="block truncate text-[10px] text-slate-500">{{ member.email }} · {{ member.role }}</span>
+              </span>
+            </button>
+            <p
+              v-if="matchingMembers.length === 0"
+              class="px-3 py-2 text-[11px] text-slate-500"
+            >
+              {{ prefs.t.settings.noAvailableProjectMembers }}
+            </p>
           </div>
         </div>
 
-        <form class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2.5" @submit.prevent="handleAddMember">
-          <input
-            v-model="memberName"
-            type="text"
-            required
-            :placeholder="prefs.t.settings.memberName"
-            class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-          />
-          <input
-            v-model="memberEmail"
-            type="email"
-            :placeholder="prefs.t.settings.memberEmail"
-            class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-          />
-          <input
-            v-model="memberRole"
-            type="text"
-            :placeholder="prefs.t.settings.memberRole"
-            class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-          />
-          <div class="flex items-center gap-2">
-            <input
-              v-model="memberColor"
-              type="color"
-              class="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 bg-transparent p-0.5"
-            />
+        <p
+          v-if="projectMembers.length === 0"
+          class="rounded-lg border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500 dark:border-slate-700"
+        >
+          {{ prefs.t.settings.noProjectMembers }}
+        </p>
+        <div v-else class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+          <div
+            v-for="member in projectMembers"
+            :key="member.id"
+            class="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#11162A]"
+          >
+            <MemberAvatar :member="member" size="md" />
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold text-slate-900 dark:text-slate-100 truncate">{{ member.name }}</div>
+              <div class="text-[11px] text-slate-500 truncate">{{ member.role }} · {{ member.email }}</div>
+            </div>
             <button
-              type="submit"
-              class="flex-1 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+              type="button"
+              :aria-label="`${prefs.t.settings.removeProjectMember}: ${member.name}`"
+              :title="prefs.t.settings.removeProjectMember"
+              class="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+              @click="removeProjectMember(member.id)"
             >
-              <UserPlus class="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{{ prefs.t.settings.addMember }}</span>
+              <UserMinus class="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
-        </form>
+        </div>
       </section>
 
       <!-- Danger Zone -->

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   Plus,
   Clock,
@@ -9,6 +9,7 @@ import {
   ArrowRight,
   AlertCircle,
   Zap,
+  Move,
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -29,11 +30,43 @@ const COLUMNS: { status: IssueStatus; accent: string }[] = [
 const draggingIssueId = ref<string | null>(null);
 const dragOverColumn = ref<IssueStatus | null>(null);
 const dragOverCardId = ref<string | null>(null);
+const boardScrollContainer = ref<HTMLElement | null>(null);
+const dropAfterCard = ref(false);
+const dragPointerX = ref(0);
+const dragPointerY = ref(0);
+
+interface PointerDragState {
+  issueId: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  started: boolean;
+}
+
+let pointerDrag: PointerDragState | null = null;
+let suppressCardClick = false;
 
 const epicMap = computed<Record<string, Issue>>(() => {
   const m: Record<string, Issue> = {};
   for (const e of ws.projectEpics) m[e.id] = e;
   return m;
+});
+
+const draggedIssue = computed(() =>
+  draggingIssueId.value ? ws.projectIssues.find((issue) => issue.id === draggingIssueId.value) : null,
+);
+const dragFeedbackText = computed(() => {
+  if (!draggingIssueId.value) return '';
+  if (!dragOverColumn.value) return prefs.t.board.dragToColumn;
+
+  const targetCard = dragOverCardId.value && dragOverCardId.value !== draggingIssueId.value
+    ? ws.projectIssues.find((issue) => issue.id === dragOverCardId.value)
+    : null;
+  if (targetCard) {
+    const placement = dropAfterCard.value ? prefs.t.board.insertAfterCard : prefs.t.board.insertBeforeCard;
+    return `${placement} ${targetCard.key}`;
+  }
+  return `${prefs.t.board.dropToColumn} ${prefs.t.status[dragOverColumn.value]}`;
 });
 
 interface SwimlaneGroup {
@@ -89,45 +122,19 @@ function isOverdue(issue: Issue): boolean {
   return issue.dueDate < today;
 }
 
-function onDragStart(e: DragEvent, issue: Issue) {
-  draggingIssueId.value = issue.id;
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', issue.id);
-  }
-}
-
-function onDragEnd() {
-  draggingIssueId.value = null;
-  dragOverColumn.value = null;
-  dragOverCardId.value = null;
-}
-
-function onColumnDragOver(e: DragEvent, status: IssueStatus) {
-  e.preventDefault();
-  dragOverColumn.value = status;
-}
-
-function onCardDragOver(e: DragEvent, targetCard: Issue) {
-  e.preventDefault();
-  dragOverColumn.value = targetCard.status;
-  dragOverCardId.value = targetCard.id;
-}
-
-async function onDropColumn(e: DragEvent, targetStatus: IssueStatus) {
-  e.preventDefault();
-  const id = draggingIssueId.value || e.dataTransfer?.getData('text/plain');
-  const overCard = dragOverCardId.value;
-  onDragEnd();
-  if (!id) return;
-
+async function moveIssueToColumn(
+  id: string,
+  targetStatus: IssueStatus,
+  overCardId: string | null = null,
+  insertAfter = false,
+) {
   const colList = ws.projectIssues
     .filter((i) => i.status === targetStatus && i.id !== id)
     .sort((a, b) => a.position - b.position)
     .map((i) => i.id);
 
-  if (overCard && colList.includes(overCard)) {
-    const idx = colList.indexOf(overCard);
+  if (overCardId && colList.includes(overCardId)) {
+    const idx = colList.indexOf(overCardId) + (insertAfter ? 1 : 0);
     colList.splice(idx, 0, id);
   } else {
     colList.push(id);
@@ -136,18 +143,117 @@ async function onDropColumn(e: DragEvent, targetStatus: IssueStatus) {
   await ws.moveIssueColumn(id, targetStatus, colList);
 }
 
+function onCardPointerDown(e: PointerEvent, issue: Issue) {
+  if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+
+  pointerDrag = {
+    issueId: issue.id,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    started: false,
+  };
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!pointerDrag || e.pointerId !== pointerDrag.pointerId) return;
+
+  if (!pointerDrag.started) {
+    const distance = Math.hypot(e.clientX - pointerDrag.startX, e.clientY - pointerDrag.startY);
+    if (distance < 6) return;
+    pointerDrag.started = true;
+    draggingIssueId.value = pointerDrag.issueId;
+  }
+
+  dragPointerX.value = Math.max(8, Math.min(e.clientX + 16, window.innerWidth - 300));
+  dragPointerY.value = Math.max(8, Math.min(e.clientY + 16, window.innerHeight - 72));
+
+  const scrollContainer = boardScrollContainer.value;
+  if (scrollContainer) {
+    const bounds = scrollContainer.getBoundingClientRect();
+    const edgeSize = 40;
+    const maxScrollLeft = scrollContainer.scrollWidth - scrollContainer.clientWidth;
+    if (e.clientX > bounds.right - edgeSize) {
+      scrollContainer.scrollLeft = Math.min(maxScrollLeft, scrollContainer.scrollLeft + 16);
+    } else if (e.clientX < bounds.left + edgeSize) {
+      scrollContainer.scrollLeft = Math.max(0, scrollContainer.scrollLeft - 16);
+    }
+  }
+
+  const target = document.elementFromPoint(e.clientX, e.clientY);
+  const column = target?.closest<HTMLElement>('[data-kanban-status]');
+  dragOverColumn.value =
+    COLUMNS.find((item) => item.status === column?.dataset.kanbanStatus)?.status ?? null;
+  const targetCard = target?.closest<HTMLElement>('[data-issue-id]');
+  const targetCardBounds = targetCard?.getBoundingClientRect();
+  dragOverCardId.value = targetCard?.dataset.issueId ?? null;
+  dropAfterCard.value = targetCardBounds
+    ? e.clientY >= targetCardBounds.top + targetCardBounds.height / 2
+    : false;
+}
+
+function clearPointerDrag() {
+  pointerDrag = null;
+  draggingIssueId.value = null;
+  dragOverColumn.value = null;
+  dragOverCardId.value = null;
+  dropAfterCard.value = false;
+}
+
+async function onPointerUp(e: PointerEvent) {
+  if (!pointerDrag || e.pointerId !== pointerDrag.pointerId) return;
+  const drag = pointerDrag;
+  const target = document.elementFromPoint(e.clientX, e.clientY);
+  const column = target?.closest<HTMLElement>('[data-kanban-status]');
+  const targetStatus = COLUMNS.find((item) => item.status === column?.dataset.kanbanStatus)?.status;
+  const targetCard = target?.closest<HTMLElement>('[data-issue-id]');
+  const targetCardBounds = targetCard?.getBoundingClientRect();
+  const overCardId = targetCard?.dataset.issueId ?? null;
+  const insertAfter = targetCardBounds
+    ? e.clientY >= targetCardBounds.top + targetCardBounds.height / 2
+    : false;
+  clearPointerDrag();
+  if (!drag.started) return;
+
+  suppressCardClick = true;
+  window.setTimeout(() => {
+    suppressCardClick = false;
+  }, 0);
+
+  if (targetStatus && overCardId !== drag.issueId) {
+    await moveIssueToColumn(drag.issueId, targetStatus, overCardId, insertAfter);
+  }
+}
+
+function onPointerCancel(e: PointerEvent) {
+  if (pointerDrag?.pointerId === e.pointerId) clearPointerDrag();
+}
+
+function onCardClick(issueId: string) {
+  if (suppressCardClick) return;
+  ws.openIssueDetail(issueId);
+}
+
+onMounted(() => {
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerCancel);
+});
+
 async function stepStatus(issue: Issue, delta: -1 | 1) {
   const order: IssueStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
   const idx = order.indexOf(issue.status);
   const nextIdx = idx + delta;
   if (nextIdx < 0 || nextIdx >= order.length) return;
   const targetStatus = order[nextIdx];
-  const colList = ws.projectIssues
-    .filter((i) => i.status === targetStatus && i.id !== issue.id)
-    .sort((a, b) => a.position - b.position)
-    .map((i) => i.id);
-  colList.push(issue.id);
-  await ws.moveIssueColumn(issue.id, targetStatus, colList);
+  await moveIssueToColumn(issue.id, targetStatus);
 }
 </script>
 
@@ -175,7 +281,7 @@ async function stepStatus(issue: Issue, delta: -1 | 1) {
     </div>
 
     <!-- Columns / Swimlanes Container -->
-    <div class="flex-1 overflow-auto p-5 space-y-6">
+    <div ref="boardScrollContainer" class="flex-1 overflow-auto p-5 space-y-6">
       <div v-for="lane in swimlanes" :key="lane.id" class="space-y-2.5">
         <!-- Swimlane Heading -->
         <div
@@ -189,18 +295,17 @@ async function stepStatus(issue: Issue, delta: -1 | 1) {
         </div>
 
         <!-- 4 Kanban Columns Grid -->
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start min-w-[920px]">
+        <div class="grid grid-cols-4 gap-4 items-start min-w-[920px]">
           <section
             v-for="col in COLUMNS"
             :key="col.status"
             :class="[
-              'flex flex-col rounded-xl border transition-colors min-h-[360px]',
+              'flex flex-col rounded-xl border transition-colors motion-reduce:transition-none min-h-[360px]',
               dragOverColumn === col.status
-                ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/25'
+                ? 'border-blue-500 bg-blue-50/70 ring-2 ring-blue-400/30 shadow-md dark:bg-blue-950/35 dark:ring-blue-500/25'
                 : 'border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B0F1E]',
             ]"
-            @dragover="onColumnDragOver($event, col.status)"
-            @drop="onDropColumn($event, col.status)"
+            :data-kanban-status="col.status"
           >
             <!-- Column Header -->
             <div
@@ -247,23 +352,38 @@ async function stepStatus(issue: Issue, delta: -1 | 1) {
               <article
                 v-for="issue in columnIssues(lane.issues, col.status)"
                 :key="issue.id"
-                draggable="true"
                 role="button"
                 tabindex="0"
+                :data-issue-id="issue.id"
                 :class="[
-                  'group relative rounded-lg border p-3 bg-white dark:bg-[#11162A] transition-colors text-left',
+                  'group relative cursor-grab active:cursor-grabbing select-none touch-pan-y rounded-lg border p-3 bg-white dark:bg-[#11162A] transition-[opacity,transform,border-color,box-shadow] duration-150 motion-reduce:transition-none text-left',
                   ws.selectedIssueId === issue.id
                     ? 'border-blue-500 ring-1 ring-blue-500'
                     : 'border-slate-200/90 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500/70',
-                  draggingIssueId === issue.id ? 'opacity-45' : '',
-                  dragOverCardId === issue.id ? 'border-t-2 border-t-blue-500' : '',
+                  draggingIssueId === issue.id
+                    ? 'opacity-35 scale-[0.98] border-dashed border-blue-500 shadow-sm'
+                    : '',
+                  dragOverCardId === issue.id && draggingIssueId !== issue.id
+                    ? 'border-blue-500 ring-2 ring-blue-400/40 dark:ring-blue-500/30'
+                    : '',
                 ]"
-                @dragstart="onDragStart($event, issue)"
-                @dragend="onDragEnd"
-                @dragover.stop="onCardDragOver($event, issue)"
-                @click="ws.openIssueDetail(issue.id)"
+                :title="prefs.t.board.dragCardHint"
+                @pointerdown="onCardPointerDown($event, issue)"
+                @click="onCardClick(issue.id)"
                 @keydown.enter="ws.openIssueDetail(issue.id)"
               >
+                <div
+                  v-if="draggingIssueId && dragOverCardId === issue.id && issue.id !== draggingIssueId"
+                  :class="[
+                    'pointer-events-none absolute -left-1 -right-1 z-20 h-0.5 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.8)] dark:bg-blue-400',
+                    dropAfterCard ? 'bottom-[-6px]' : 'top-[-6px]',
+                  ]"
+                  aria-hidden="true"
+                >
+                  <span class="absolute -left-0.5 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-blue-600 dark:bg-blue-400" />
+                  <span class="absolute -right-0.5 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-blue-600 dark:bg-blue-400" />
+                </div>
+
                 <!-- Top Row: Key + Epic Tag + Accessible Quick Move Arrows -->
                 <div class="flex items-center justify-between gap-2 mb-1.5">
                   <div class="flex items-center gap-1.5 min-w-0">
@@ -401,6 +521,24 @@ async function stepStatus(issue: Issue, delta: -1 | 1) {
             </div>
           </section>
         </div>
+      </div>
+    </div>
+
+    <div
+      v-if="draggingIssueId && draggedIssue"
+      class="pointer-events-none fixed z-[80] max-w-[280px] rounded-lg border border-blue-300 bg-white/95 px-3 py-2 shadow-xl ring-1 ring-blue-500/20 backdrop-blur dark:border-blue-700 dark:bg-slate-900/95"
+      :style="{ left: `${dragPointerX}px`, top: `${dragPointerY}px` }"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+        <Move class="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+        <span class="font-mono">{{ draggedIssue.key }}</span>
+        <span>{{ prefs.t.board.draggingCard }}</span>
+      </div>
+      <div class="mt-1 flex items-center gap-1.5 text-[11px] text-blue-700 dark:text-blue-300">
+        <ArrowRight class="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{{ dragFeedbackText }}</span>
       </div>
     </div>
   </div>

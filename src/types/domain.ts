@@ -20,6 +20,14 @@ export interface CreateMemberInput {
   avatarColor?: string;
 }
 
+export interface UpdateMemberInput {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  avatarColor: string;
+}
+
 export interface Project {
   id: string;
   key: string;
@@ -27,6 +35,7 @@ export interface Project {
   description: string;
   category: string;
   leadId: string | null;
+  memberIds: string[];
   nextIssueNum: number;
   createdAt: string;
   updatedAt: string;
