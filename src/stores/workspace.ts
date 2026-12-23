@@ -121,6 +121,22 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  async function setBoardColumnVisibility(status: IssueStatus, isVisible: boolean): Promise<boolean> {
+    const project = currentProject.value;
+    if (!project) return false;
+    try {
+      const column = await api.setBoardColumnVisibility(project.id, status, isVisible);
+      const index = boardColumns.value.findIndex(
+        (item) => item.projectId === project.id && item.status === status,
+      );
+      if (index >= 0) boardColumns.value[index] = column;
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
   async function reorderBoardColumns(orderedStatuses: IssueStatus[]): Promise<boolean> {
     const project = currentProject.value;
     if (!project) return false;
@@ -171,6 +187,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     boardColumns.value
       .filter((column) => column.projectId === currentProject.value?.id)
       .sort((a, b) => a.position - b.position),
+  );
+  const visibleProjectBoardColumns = computed<BoardColumn[]>(() =>
+    projectBoardColumns.value.filter((column) => column.isVisible),
   );
   const doneStatus = computed<IssueStatus>(() => 'done');
 
@@ -455,23 +474,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function deleteIssue(issueId: string) {
-    try {
-      await api.deleteIssue(issueId, prefs.currentUserId);
-      issues.value = issues.value
-        .filter((i) => i.id !== issueId && !(i.parentId === issueId && i.issueType === 'subtask'))
-        .map((i) => (i.parentId === issueId ? { ...i, parentId: null } : i));
-      if (selectedIssueId.value === issueId) {
-        closeIssueDetail();
-      } else if (selectedIssueId.value) {
-        await openIssueDetail(selectedIssueId.value);
-      }
-      pushToast('Issue deleted');
-    } catch (err) {
-      pushToast(String(err), 'error');
-    }
-  }
-
   async function addComment(input: Omit<CreateCommentInput, 'authorId'>) {
     try {
       await api.addComment({
@@ -582,6 +584,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
           status,
           name: null,
           color: null,
+          isVisible: true,
           position,
         })),
       );
@@ -730,6 +733,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     currentProjectId,
     currentProject,
     projectBoardColumns,
+    visibleProjectBoardColumns,
     doneStatus,
     isDoneStatus,
     statusLabel,
@@ -764,7 +768,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     createIssue,
     updateIssue,
     moveIssueColumn,
-    deleteIssue,
     addComment,
     deleteComment,
     addWorklog,
@@ -777,6 +780,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     createBoardColumn,
     renameBoardColumn,
     setBoardColumnColor,
+    setBoardColumnVisibility,
     reorderBoardColumns,
     deleteBoardColumn,
     addProjectMember,

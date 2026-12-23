@@ -14,11 +14,14 @@ interface EnrichedBoardColumn extends BoardColumn {
   color: string;
 }
 
-const COLUMNS = computed<EnrichedBoardColumn[]>(() =>
+const ALL_COLUMNS = computed<EnrichedBoardColumn[]>(() =>
   ws.projectBoardColumns.map((column) => ({
     ...column,
     color: boardColumnColor(column),
   })),
+);
+const COLUMNS = computed<EnrichedBoardColumn[]>(() =>
+  ALL_COLUMNS.value.filter((column) => column.isVisible),
 );
 
 type DragPhase = 'idle' | 'dragging' | 'settling';
@@ -848,9 +851,15 @@ function onWindowPointerUp(e: PointerEvent) {
 
     settleFloatingColumnThen(() => {
       if (targetIdx !== sourceIdx) {
-        const ordered = COLUMNS.value.map((c) => c.status).filter((s) => s !== draggedStatus);
-        const clamped = Math.max(0, Math.min(targetIdx, ordered.length));
-        ordered.splice(clamped, 0, draggedStatus);
+        const orderedVisible = COLUMNS.value.map((column) => column.status).filter(
+          (status) => status !== draggedStatus,
+        );
+        const clamped = Math.max(0, Math.min(targetIdx, orderedVisible.length));
+        orderedVisible.splice(clamped, 0, draggedStatus);
+        let visibleIndex = 0;
+        const ordered = ws.projectBoardColumns.map((column) =>
+          column.isVisible ? orderedVisible[visibleIndex++] : column.status,
+        );
         void ws.reorderBoardColumns(ordered);
       }
     });

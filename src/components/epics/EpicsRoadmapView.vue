@@ -5,6 +5,7 @@ import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import IssueBadges from '@/components/common/IssueBadges.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
+import { richTextToPlainText } from '@/utils/richText';
 import type { Issue } from '@/types/domain';
 
 const prefs = usePreferencesStore();
@@ -82,7 +83,7 @@ function addChildToEpic(epic: Issue) {
               {{ card.epic.title }}
             </h3>
             <p v-if="card.epic.description" class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
-              {{ card.epic.description }}
+              {{ richTextToPlainText(card.epic.description) }}
             </p>
           </div>
 

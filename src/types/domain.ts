@@ -46,6 +46,7 @@ export interface BoardColumn {
   status: IssueStatus;
   name: string | null;
   color: string | null;
+  isVisible: boolean;
   position: number;
 }
 

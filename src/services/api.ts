@@ -46,6 +46,7 @@ function defaultBoardColumns(projectId: string): BoardColumn[] {
     status,
     name: null,
     color: null,
+    isVisible: true,
     position,
   }));
 }
@@ -349,11 +350,18 @@ function normalizeProjectBoardColumns(bundle: BackupBundle): BackupBundle {
   const normalizedColumns = columns.map((column) => ({
     ...column,
     color: column.color ?? null,
+    isVisible: column.isVisible ?? true,
   }));
   const configuredProjectIds = new Set(columns.map((column) => column.projectId));
   const missingProjects = bundle.projects.filter((project) => !configuredProjectIds.has(project.id));
   const needsColorNormalization = columns.some((column) => column.color === undefined);
-  if (missingProjects.length === 0 && !needsColorNormalization && columns === bundle.boardColumns) {
+  const needsVisibilityNormalization = columns.some((column) => column.isVisible === undefined);
+  if (
+    missingProjects.length === 0 &&
+    !needsColorNormalization &&
+    !needsVisibilityNormalization &&
+    columns === bundle.boardColumns
+  ) {
     return bundle;
   }
   return {
@@ -521,6 +529,7 @@ export const api = {
       status: uid('status'),
       name: trimmedName,
       color: null,
+      isVisible: true,
       position,
     };
     db.boardColumns.push(created);
@@ -564,6 +573,29 @@ export const api = {
       throw new Error('Board column color must be a six-digit hex value');
     }
     const updated = { ...db.boardColumns[idx], color };
+    db.boardColumns[idx] = updated;
+    writeWebDb(db);
+    return updated;
+  },
+
+  async setBoardColumnVisibility(
+    projectId: string,
+    status: IssueStatus,
+    isVisible: boolean,
+  ): Promise<BoardColumn> {
+    if (isTauriRuntime()) {
+      return invoke<BoardColumn>('set_board_column_visibility_cmd', {
+        projectId,
+        status,
+        isVisible,
+      });
+    }
+    const db = readWebDb();
+    const idx = db.boardColumns.findIndex(
+      (column) => column.projectId === projectId && column.status === status,
+    );
+    if (idx < 0) throw new Error('Board column not found');
+    const updated = { ...db.boardColumns[idx], isVisible };
     db.boardColumns[idx] = updated;
     writeWebDb(db);
     return updated;
@@ -915,19 +947,6 @@ export const api = {
     }
     writeWebDb(db);
     return db.issues[idx];
-  },
-
-  async deleteIssue(issueId: string, actorId?: string): Promise<void> {
-    if (isTauriRuntime()) {
-      return invoke<void>('delete_issue_cmd', { issueId, actorId });
-    }
-    const db = readWebDb();
-    db.issues = db.issues
-      .filter((i) => i.id !== issueId && !(i.parentId === issueId && i.issueType === 'subtask'))
-      .map((i) => (i.parentId === issueId ? { ...i, parentId: null } : i));
-    db.comments = db.comments.filter((c) => c.issueId !== issueId);
-    db.worklogs = db.worklogs.filter((w) => w.issueId !== issueId);
-    writeWebDb(db);
   },
 
   async getIssueDetail(issueId: string): Promise<IssueDetailPayload> {

@@ -77,6 +77,7 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
             status TEXT NOT NULL,
             name TEXT,
             color TEXT,
+            is_visible INTEGER NOT NULL DEFAULT 1,
             position INTEGER NOT NULL,
             PRIMARY KEY (project_id, status),
             FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -174,6 +175,7 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
     .map_err(|e| format!("Schema initialization failed: {e}"))?;
 
     ensure_board_column_color_column(conn)?;
+    ensure_board_column_visibility_column(conn)?;
 
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
@@ -212,6 +214,25 @@ fn ensure_board_column_color_column(conn: &Connection) -> Result<(), String> {
             [],
         )
         .map_err(|e| format!("Failed to add board column color: {e}"))?;
+    }
+    Ok(())
+}
+
+fn ensure_board_column_visibility_column(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(project_board_columns)")
+        .map_err(|e| e.to_string())?;
+    let column_names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    if !column_names.iter().any(|name| name == "is_visible") {
+        conn.execute(
+            "ALTER TABLE project_board_columns ADD COLUMN is_visible INTEGER NOT NULL DEFAULT 1",
+            [],
+        )
+        .map_err(|e| format!("Failed to add board column visibility: {e}"))?;
     }
     Ok(())
 }
@@ -1009,7 +1030,7 @@ pub fn list_project_board_columns(
 ) -> Result<Vec<BoardColumn>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT project_id, status, name, color, position
+            "SELECT project_id, status, name, color, is_visible, position
              FROM project_board_columns
              WHERE project_id = ?1
              ORDER BY position ASC, status ASC",
@@ -1022,7 +1043,8 @@ pub fn list_project_board_columns(
                 status: row.get(1)?,
                 name: row.get(2)?,
                 color: row.get(3)?,
-                position: row.get(4)?,
+                is_visible: row.get(4)?,
+                position: row.get(5)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1034,7 +1056,7 @@ pub fn list_project_board_columns(
 pub fn list_board_columns(conn: &Connection) -> Result<Vec<BoardColumn>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT project_id, status, name, color, position
+            "SELECT project_id, status, name, color, is_visible, position
              FROM project_board_columns
              ORDER BY project_id ASC, position ASC, status ASC",
         )
@@ -1046,7 +1068,8 @@ pub fn list_board_columns(conn: &Connection) -> Result<Vec<BoardColumn>, String>
                 status: row.get(1)?,
                 name: row.get(2)?,
                 color: row.get(3)?,
-                position: row.get(4)?,
+                is_visible: row.get(4)?,
+                position: row.get(5)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1152,6 +1175,7 @@ pub fn create_board_column(
         status,
         name: Some(name.to_string()),
         color: None,
+        is_visible: true,
         position,
     })
 }
@@ -1188,6 +1212,29 @@ pub fn set_board_column_color(
         .into_iter()
         .find(|column| column.status == status)
         .ok_or_else(|| format!("Board column not found after color update: {status}"))
+}
+
+pub fn set_board_column_visibility(
+    conn: &Connection,
+    project_id: &str,
+    status: &str,
+    is_visible: bool,
+) -> Result<BoardColumn, String> {
+    let changed = conn
+        .execute(
+            "UPDATE project_board_columns SET is_visible = ?1
+             WHERE project_id = ?2 AND status = ?3",
+            params![is_visible, project_id, status],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("Board column not found: {status}"));
+    }
+
+    list_project_board_columns(conn, project_id)?
+        .into_iter()
+        .find(|column| column.status == status)
+        .ok_or_else(|| format!("Board column not found after visibility update: {status}"))
 }
 
 pub fn reorder_board_columns(
@@ -1935,42 +1982,6 @@ pub fn move_and_reorder_issue(
     get_issue(conn, issue_id)
 }
 
-pub fn delete_issue(
-    conn: &Connection,
-    issue_id: &str,
-    actor_id: Option<String>,
-) -> Result<(), String> {
-    let issue = get_issue(conn, issue_id)?;
-    let actor = actor_id.unwrap_or_else(|| "u-1".to_string());
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    // Detach or delete subtasks
-    tx.execute(
-        "DELETE FROM issues WHERE parent_id = ?1 AND issue_type = 'subtask'",
-        params![issue_id],
-    )
-    .map_err(|e| e.to_string())?;
-    tx.execute(
-        "UPDATE issues SET parent_id = NULL WHERE parent_id = ?1",
-        params![issue_id],
-    )
-    .map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM issues WHERE id = ?1", params![issue_id])
-        .map_err(|e| e.to_string())?;
-    record_activity(
-        &tx,
-        &issue.project_id,
-        None,
-        Some(&issue.key),
-        &actor,
-        "deleted",
-        None,
-        Some(&issue.title),
-        None,
-    )?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 pub fn get_issue_detail(conn: &Connection, issue_id: &str) -> Result<IssueDetailPayload, String> {
     let issue = get_issue(conn, issue_id)?;
 
@@ -2392,13 +2403,14 @@ pub fn import_backup(
 
     for column in board_columns {
         tx.execute(
-            "INSERT INTO project_board_columns (project_id, status, name, color, position)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO project_board_columns (project_id, status, name, color, is_visible, position)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 column.project_id,
                 column.status,
                 column.name,
                 column.color,
+                column.is_visible,
                 column.position
             ],
         )
@@ -2513,6 +2525,7 @@ mod tests {
 
         let created = create_board_column(&conn, "p-tt", "Ready for QA").expect("create column");
         assert_eq!(created.position, 3);
+        assert!(created.is_visible);
         let ordered = list_project_board_columns(&conn, "p-tt").expect("ordered columns");
         assert_eq!(ordered[3].status, created.status);
         assert_eq!(ordered[4].status, "done");
@@ -2524,10 +2537,15 @@ mod tests {
         let colored = set_board_column_color(&conn, "p-tt", &created.status, Some("#AABBCC"))
             .expect("set column color");
         assert_eq!(colored.color.as_deref(), Some("#AABBCC"));
+        let hidden = set_board_column_visibility(&conn, "p-tt", &created.status, false)
+            .expect("hide board column");
+        assert!(!hidden.is_visible);
         let backup = export_backup(&conn).expect("export board column color");
         let restored = import_backup(&conn, backup).expect("restore board column color");
         assert!(restored.board_columns.iter().any(|column| {
-            column.status == created.status && column.color.as_deref() == Some("#AABBCC")
+            column.status == created.status
+                && column.color.as_deref() == Some("#AABBCC")
+                && !column.is_visible
         }));
         let invalid_color = set_board_column_color(&conn, "p-tt", &created.status, Some("blue"))
             .expect_err("reject invalid color");
@@ -2554,7 +2572,7 @@ mod tests {
     }
 
     #[test]
-    fn test_migrates_existing_board_columns_color_column() {
+    fn test_migrates_existing_board_columns_color_and_visibility_columns() {
         let conn = Connection::open_in_memory().expect("in memory db");
         conn.execute_batch(
             "CREATE TABLE project_board_columns (
@@ -2571,6 +2589,7 @@ mod tests {
         let columns = list_project_board_columns(&conn, "p-tt").expect("read migrated columns");
         assert_eq!(columns.len(), 4);
         assert!(columns.iter().all(|column| column.color.is_none()));
+        assert!(columns.iter().all(|column| column.is_visible));
     }
 
     #[test]

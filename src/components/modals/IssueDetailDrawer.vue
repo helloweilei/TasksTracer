@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import {
   X,
   Trash2,
@@ -17,6 +17,7 @@ import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import IssueBadges from '@/components/common/IssueBadges.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
+import RichTextEditor from '@/components/common/RichTextEditor.vue';
 import type { IssuePriority, IssueStatus, IssueType } from '@/types/domain';
 
 const prefs = usePreferencesStore();
@@ -26,6 +27,15 @@ const editTitle = ref<string>('');
 const editDesc = ref<string>('');
 const editLabels = ref<string>('');
 const editComponent = ref<string>('');
+const previewImage = ref<{ src: string; alt: string } | null>(null);
+const previewCloseButton = ref<HTMLButtonElement | null>(null);
+const previewFocusTarget = ref<HTMLElement | null>(null);
+const imageZoom = ref(1);
+const imageOffsetX = ref(0);
+const imageOffsetY = ref(0);
+const imageTransform = computed(
+  () => `translate3d(${imageOffsetX.value}px, ${imageOffsetY.value}px, 0) scale(${imageZoom.value})`,
+);
 
 const newSubtaskTitle = ref<string>('');
 const activeTab = ref<'comments' | 'worklogs' | 'activity'>('comments');
@@ -36,13 +46,71 @@ const workHours = ref<number>(1.5);
 const workDate = ref<string>(new Date().toISOString().slice(0, 10));
 const workNote = ref<string>('');
 
-const confirmDeleting = ref<boolean>(false);
-
 const issue = computed(() => ws.issueDetail?.issue || null);
 const subtasks = computed(() => ws.issueDetail?.subtasks || []);
 const comments = computed(() => ws.issueDetail?.comments || []);
 const worklogs = computed(() => ws.issueDetail?.worklogs || []);
 const activities = computed(() => ws.issueDetail?.activities || []);
+
+function handleDescriptionImageClick(event: MouseEvent) {
+  const target = event.target;
+  if (!(target instanceof HTMLImageElement) || !target.closest('.rich-text-editor-area')) return;
+
+  event.preventDefault();
+  resetImageZoom();
+  previewFocusTarget.value = target.closest<HTMLElement>('.rich-text-editor-area');
+  previewImage.value = { src: target.currentSrc || target.src, alt: target.alt };
+}
+
+function resetImageZoom() {
+  imageZoom.value = 1;
+  imageOffsetX.value = 0;
+  imageOffsetY.value = 0;
+}
+
+function zoomPreviewImage(event: WheelEvent) {
+  const viewport = event.currentTarget;
+  if (!(viewport instanceof HTMLElement)) return;
+
+  const nextZoom = Math.min(5, Math.max(1, imageZoom.value * Math.exp(-event.deltaY * 0.0015)));
+  if (nextZoom === imageZoom.value) return;
+
+  const bounds = viewport.getBoundingClientRect();
+  const cursorX = event.clientX - (bounds.left + bounds.width / 2);
+  const cursorY = event.clientY - (bounds.top + bounds.height / 2);
+  const zoomRatio = nextZoom / imageZoom.value;
+  imageOffsetX.value = cursorX + (imageOffsetX.value - cursorX) * zoomRatio;
+  imageOffsetY.value = cursorY + (imageOffsetY.value - cursorY) * zoomRatio;
+  imageZoom.value = nextZoom;
+}
+
+function closeImagePreview() {
+  previewImage.value = null;
+  resetImageZoom();
+  const target = previewFocusTarget.value;
+  previewFocusTarget.value = null;
+  if (target) void nextTick(() => target.focus());
+}
+
+function handlePreviewKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeImagePreview();
+  }
+}
+
+watch(previewImage, async (image) => {
+  if (image) {
+    window.addEventListener('keydown', handlePreviewKeydown, true);
+    await nextTick();
+    previewCloseButton.value?.focus();
+  } else {
+    window.removeEventListener('keydown', handlePreviewKeydown, true);
+  }
+});
+
+onUnmounted(() => window.removeEventListener('keydown', handlePreviewKeydown, true));
 
 const parentIssue = computed(() => {
   const pid = issue.value?.parentId;
@@ -58,7 +126,6 @@ watch(
       editDesc.value = val.description;
       editLabels.value = val.labels.join(', ');
       editComponent.value = val.component;
-      confirmDeleting.value = false;
     }
   },
   { immediate: true },
@@ -202,7 +269,6 @@ function formatActionLabel(action: string): string {
   <div
     v-if="ws.selectedIssueId"
     class="fixed inset-0 z-40 flex justify-end bg-slate-950/50 backdrop-blur-[1px]"
-    @click.self="ws.closeIssueDetail"
   >
     <aside
       role="dialog"
@@ -245,26 +311,6 @@ function formatActionLabel(action: string): string {
             </option>
           </select>
 
-          <!-- Delete Issue with Two-step Confirm -->
-          <button
-            v-if="!confirmDeleting"
-            type="button"
-            :title="prefs.t.issue.deleteIssue"
-            :aria-label="prefs.t.issue.deleteIssue"
-            class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
-            @click="confirmDeleting = true"
-          >
-            <Trash2 class="w-4 h-4" aria-hidden="true" />
-          </button>
-          <button
-            v-else
-            type="button"
-            class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
-            @click="ws.deleteIssue(issue.id)"
-          >
-            {{ prefs.t.issue.deleteIssue }}?
-          </button>
-
           <button
             type="button"
             aria-label="Close drawer"
@@ -297,11 +343,12 @@ function formatActionLabel(action: string): string {
             <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
               {{ prefs.t.issue.description }}
             </label>
-            <textarea
+            <RichTextEditor
               v-model="editDesc"
-              rows="4"
+              class="issue-description-editor"
+              :label="prefs.t.issue.description"
               :placeholder="prefs.t.issue.descriptionPlaceholder"
-              class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#11162A] text-xs text-slate-800 dark:text-slate-200 leading-relaxed focus:border-blue-500"
+              @click="handleDescriptionImageClick"
               @blur="saveDescription"
             />
           </div>
@@ -854,4 +901,46 @@ function formatActionLabel(action: string): string {
       </div>
     </aside>
   </div>
+
+  <Teleport to="body">
+    <div
+      v-if="previewImage"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="prefs.t.issue.imagePreview"
+      class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
+      @click.self="closeImagePreview"
+      @wheel.prevent="zoomPreviewImage"
+    >
+      <button
+        ref="previewCloseButton"
+        type="button"
+        :aria-label="prefs.t.issue.closeImagePreview"
+        class="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        @click="closeImagePreview"
+      >
+        <X class="h-5 w-5" aria-hidden="true" />
+      </button>
+      <img
+        :src="previewImage.src"
+        :alt="previewImage.alt"
+        :style="{ transform: imageTransform }"
+        class="max-h-[85vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+        @click.stop
+      />
+      <div
+        class="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full bg-white/10 px-3 py-2 text-xs text-white backdrop-blur-sm"
+      >
+        <span>{{ prefs.t.issue.imageZoomHint }} · {{ Math.round(imageZoom * 100) }}%</span>
+        <button
+          v-if="imageZoom !== 1"
+          type="button"
+          class="font-semibold underline underline-offset-2 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          @click="resetImageZoom"
+        >
+          {{ prefs.t.issue.resetImageZoom }}
+        </button>
+      </div>
+    </div>
+  </Teleport>
 </template>

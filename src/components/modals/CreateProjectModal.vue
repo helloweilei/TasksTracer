@@ -54,7 +54,6 @@ async function handleSubmit() {
   <div
     v-if="ws.showCreateProjectModal"
     class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-    @click.self="ws.showCreateProjectModal = false"
   >
     <form
       role="dialog"

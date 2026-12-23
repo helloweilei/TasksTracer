@@ -3,6 +3,7 @@ import { ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
+import RichTextEditor from '@/components/common/RichTextEditor.vue';
 import type { IssuePriority, IssueStatus, IssueType } from '@/types/domain';
 
 const prefs = usePreferencesStore();
@@ -78,7 +79,6 @@ async function handleSubmit() {
   <div
     v-if="ws.showCreateIssueModal"
     class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-    @click.self="ws.showCreateIssueModal = false"
   >
     <form
       role="dialog"
@@ -158,11 +158,10 @@ async function handleSubmit() {
           <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
             {{ prefs.t.issue.description }}
           </label>
-          <textarea
+          <RichTextEditor
             v-model="description"
-            rows="3"
+            :label="prefs.t.issue.description"
             :placeholder="prefs.t.issue.descriptionPlaceholder"
-            class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
           />
         </div>
 

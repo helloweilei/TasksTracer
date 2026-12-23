@@ -176,7 +176,8 @@ async function confirmCompleteSprint() {
 }
 
 async function assignIssueSprint(issue: Issue, targetSprintId: string) {
-  const firstBoardStatus = ws.projectBoardColumns[0]?.status || 'todo';
+  const firstBoardStatus =
+    ws.visibleProjectBoardColumns[0]?.status || ws.projectBoardColumns[0]?.status || 'todo';
   await ws.updateIssue({
     id: issue.id,
     sprintId: targetSprintId, // "" moves to Backlog
@@ -767,7 +768,6 @@ onUnmounted(() => {
     <div
       v-if="completingSprint"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-      @click.self="completingSprint = null"
     >
       <div class="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] p-5 space-y-4">
         <div class="flex items-center justify-between">

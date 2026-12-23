@@ -22,6 +22,7 @@ const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 
 const columns = computed(() => ws.projectBoardColumns);
+const visibleColumnCount = computed(() => columns.value.filter((column) => column.isVisible).length);
 const newColumnName = ref('');
 const editingStatus = ref<string | null>(null);
 const editName = ref('');
@@ -191,6 +192,15 @@ async function updateColor(column: BoardColumn, event: Event) {
   const input = event.currentTarget;
   if (!(input instanceof HTMLInputElement)) return;
   await ws.setBoardColumnColor(column.status, input.value);
+}
+
+async function updateVisibility(column: BoardColumn, event: Event) {
+  const input = event.currentTarget;
+  if (!(input instanceof HTMLInputElement)) return;
+  if (!input.checked && column.isVisible && visibleColumnCount.value <= 1) return;
+  if (!(await ws.setBoardColumnVisibility(column.status, input.checked))) {
+    input.checked = column.isVisible;
+  }
 }
 
 function stopRowPhysicsLoop() {
@@ -504,7 +514,6 @@ onUnmounted(() => {
     <div
       class="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
       role="presentation"
-      @click.self="rowDragPhase === 'idle' && emit('close')"
       @keydown.esc="onBackdropEscape"
     >
       <section
@@ -653,17 +662,31 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <div v-if="editingStatus !== entry.column.status" class="mt-2 flex items-center justify-between gap-3">
-                <label class="inline-flex items-center text-xs text-slate-500 dark:text-slate-400">
-                  {{ prefs.t.board.columnColor }}
-                  <input
-                    type="color"
-                    :aria-label="`${prefs.t.board.columnColor}: ${columnName(entry.column)}`"
-                    :value="boardColumnColor(entry.column)"
-                    class="ml-2 h-6 w-8 cursor-pointer rounded border border-slate-300 bg-transparent p-0.5 align-middle dark:border-slate-700"
-                    @change="updateColor(entry.column, $event)"
-                  />
-                </label>
+              <div v-if="editingStatus !== entry.column.status" class="mt-2 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-4">
+                  <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      :checked="entry.column.isVisible"
+                      :disabled="entry.column.isVisible && visibleColumnCount <= 1"
+                      :aria-label="`${prefs.t.board.showColumn}: ${columnName(entry.column)}`"
+                      :title="entry.column.isVisible && visibleColumnCount <= 1 ? prefs.t.board.columnKeepVisible : ''"
+                      class="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600"
+                      @change="updateVisibility(entry.column, $event)"
+                    />
+                    {{ prefs.t.board.showColumn }}
+                  </label>
+                  <label class="inline-flex items-center text-xs text-slate-500 dark:text-slate-400">
+                    {{ prefs.t.board.columnColor }}
+                    <input
+                      type="color"
+                      :aria-label="`${prefs.t.board.columnColor}: ${columnName(entry.column)}`"
+                      :value="boardColumnColor(entry.column)"
+                      class="ml-2 h-6 w-8 cursor-pointer rounded border border-slate-300 bg-transparent p-0.5 align-middle dark:border-slate-700"
+                      @change="updateColor(entry.column, $event)"
+                    />
+                  </label>
+                </div>
                 <button
                   type="button"
                   :aria-label="`${prefs.t.board.resetColumnColor}: ${columnName(entry.column)}`"

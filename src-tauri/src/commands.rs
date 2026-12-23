@@ -81,6 +81,17 @@ pub fn set_board_column_color_cmd(
 }
 
 #[tauri::command]
+pub fn set_board_column_visibility_cmd(
+    state: State<'_, DbState>,
+    project_id: String,
+    status: String,
+    is_visible: bool,
+) -> Result<BoardColumn, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::set_board_column_visibility(&conn, &project_id, &status, is_visible)
+}
+
+#[tauri::command]
 pub fn reorder_board_columns_cmd(
     state: State<'_, DbState>,
     project_id: String,
@@ -195,16 +206,6 @@ pub fn move_issue_cmd(
         &ordered_issue_ids,
         actor_id,
     )
-}
-
-#[tauri::command]
-pub fn delete_issue_cmd(
-    state: State<'_, DbState>,
-    issue_id: String,
-    actor_id: Option<String>,
-) -> Result<(), String> {
-    let conn = state.0.lock().map_err(|e| e.to_string())?;
-    db::delete_issue(&conn, &issue_id, actor_id)
 }
 
 #[tauri::command]

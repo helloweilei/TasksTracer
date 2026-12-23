@@ -143,7 +143,6 @@ async function deletePendingMember() {
   <div
     v-if="ws.showSettingsModal"
     class="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/60 p-4"
-    @click.self="ws.showSettingsModal = false"
   >
     <section
       role="dialog"

@@ -91,28 +91,28 @@ onUnmounted(() => {
     <!-- Top Primary Row -->
     <div class="flex items-center justify-between gap-3 h-14 px-5">
       <!-- Project Breadcrumb -->
-      <div class="flex items-center gap-2 min-w-0">
+      <div class="flex min-w-0 items-center gap-2">
         <span
           v-if="ws.currentProject"
-          class="px-2 py-0.5 rounded text-xs font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300"
+          class="shrink-0 rounded bg-blue-100 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-blue-800 dark:bg-blue-950 dark:text-blue-300"
         >
           {{ ws.currentProject.key }}
         </span>
-        <h1 class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+        <h1 class="min-w-0 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
           {{ ws.currentProject?.name || prefs.t.app.name }}
         </h1>
-        <span class="text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
-        <span class="text-xs font-medium text-slate-600 dark:text-slate-400">
+        <span class="shrink-0 text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+        <span class="shrink-0 whitespace-nowrap text-xs font-medium text-slate-600 dark:text-slate-400">
           {{ prefs.t.nav[ws.activeView] }}
         </span>
       </div>
 
       <!-- Command Search Trigger + Global Controls -->
-      <div class="flex items-center gap-2.5">
+      <div class="flex min-w-0 flex-1 items-center justify-end gap-2.5">
         <!-- Command Palette Trigger -->
         <button
           type="button"
-          class="hidden md:flex items-center gap-2 px-3 py-1.5 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 transition-colors"
+          class="hidden min-w-[8rem] max-w-64 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:border-slate-600 sm:flex"
           @click="ws.showCommandPalette = true"
         >
           <Search class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -127,7 +127,7 @@ onUnmounted(() => {
         <!-- Create Issue Primary CTA -->
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+          class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700"
           @click="
             ws.openCreateIssueModal({
               sprintId: ws.activeSprint?.id || null,
@@ -140,7 +140,7 @@ onUnmounted(() => {
         </button>
 
         <!-- Acting Member Switcher -->
-        <div class="flex items-center gap-1.5 pl-1 border-l border-slate-200 dark:border-slate-800">
+        <div class="flex shrink-0 items-center gap-1.5 border-l border-slate-200 pl-1 dark:border-slate-800">
           <MemberAvatar :member="currentMember" size="sm" />
           <select
             v-model="prefs.currentUserId"
@@ -164,7 +164,7 @@ onUnmounted(() => {
           type="button"
           :aria-label="prefs.t.app.switchLang"
           :title="prefs.t.app.switchLang"
-          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           @click="prefs.toggleLocale"
         >
           <Languages class="w-3.5 h-3.5" aria-hidden="true" />
@@ -176,7 +176,7 @@ onUnmounted(() => {
           type="button"
           :aria-label="prefs.theme === 'dark' ? prefs.t.app.lightMode : prefs.t.app.darkMode"
           :title="prefs.theme === 'dark' ? prefs.t.app.lightMode : prefs.t.app.darkMode"
-          class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          class="shrink-0 rounded-lg border border-slate-200 p-2 text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           @click="prefs.toggleTheme"
         >
           <Sun v-if="prefs.theme === 'dark'" class="w-4 h-4 text-amber-400" aria-hidden="true" />

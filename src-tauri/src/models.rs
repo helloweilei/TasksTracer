@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
@@ -54,6 +58,8 @@ pub struct BoardColumn {
     pub name: Option<String>,
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default = "default_true")]
+    pub is_visible: bool,
     pub position: i64,
 }
 
