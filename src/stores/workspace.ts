@@ -382,26 +382,34 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function createIssue(input: CreateIssueInput): Promise<Issue | null> {
+    let created: Issue;
     try {
-      const created = await api.createIssue({
+      created = await api.createIssue({
         ...input,
         reporterId: input.reporterId || prefs.currentUserId,
       });
-      issues.value.push(created);
-      const proj = projects.value.find((p) => p.id === created.projectId);
-      if (proj) proj.nextIssueNum += 1;
-
-      if (selectedIssueId.value && created.parentId === selectedIssueId.value) {
-        await openIssueDetail(selectedIssueId.value);
-      }
-      const boot = await api.bootstrapWorkspace();
-      recentActivities.value = boot.recentActivities;
-      pushToast(`${created.key} — ${created.title}`);
-      return created;
     } catch (err) {
       pushToast(String(err), 'error');
       return null;
     }
+
+    issues.value.push(created);
+    const proj = projects.value.find((p) => p.id === created.projectId);
+    if (proj) proj.nextIssueNum += 1;
+
+    if (selectedIssueId.value && created.parentId === selectedIssueId.value) {
+      void openIssueDetail(selectedIssueId.value);
+    }
+    pushToast(`${created.key} — ${created.title}`);
+    void api
+      .bootstrapWorkspace()
+      .then((boot) => {
+        recentActivities.value = boot.recentActivities;
+      })
+      .catch((err) => {
+        pushToast(String(err), 'error');
+      });
+    return created;
   }
 
   async function updateIssue(input: UpdateIssueInput): Promise<Issue | null> {

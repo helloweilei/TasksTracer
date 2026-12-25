@@ -112,7 +112,7 @@ onUnmounted(() => {
         <!-- Command Palette Trigger -->
         <button
           type="button"
-          class="hidden min-w-[8rem] max-w-64 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:border-slate-600 sm:flex"
+          class="hidden min-w-32 max-w-64 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:border-slate-600 sm:flex"
           @click="ws.showCommandPalette = true"
         >
           <Search class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -306,6 +306,6 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <BoardColumnsModal v-if="showBoardColumnsModal" @close="showBoardColumnsModal = false" />
+    <BoardColumnsModal :open="showBoardColumnsModal" @close="showBoardColumnsModal = false" />
   </header>
 </template>

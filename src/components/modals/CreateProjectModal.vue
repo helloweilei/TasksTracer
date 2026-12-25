@@ -51,22 +51,23 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <div
-    v-if="ws.showCreateProjectModal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-  >
-    <form
-      role="dialog"
-      aria-modal="true"
-      class="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] p-5 space-y-4 text-xs shadow-2xl"
-      @submit.prevent="handleSubmit"
+  <Transition name="dialog">
+    <div
+      v-if="ws.showCreateProjectModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
     >
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.app.createProject }}</h2>
-        <button type="button" @click="ws.showCreateProjectModal = false">
-          <X class="w-4 h-4 text-slate-400" aria-hidden="true" />
-        </button>
-      </div>
+      <form
+        role="dialog"
+        aria-modal="true"
+        class="dialog-surface w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] p-5 space-y-4 text-xs shadow-2xl"
+        @submit.prevent="handleSubmit"
+      >
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.app.createProject }}</h2>
+          <button type="button" @click="ws.showCreateProjectModal = false">
+            <X class="w-4 h-4 text-slate-400" aria-hidden="true" />
+          </button>
+        </div>
 
       <div>
         <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -133,21 +134,22 @@ async function handleSubmit() {
         />
       </div>
 
-      <div class="flex justify-end gap-2 pt-2">
-        <button
-          type="button"
-          class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-medium"
-          @click="ws.showCreateProjectModal = false"
-        >
-          {{ prefs.t.issue.cancel }}
-        </button>
-        <button
-          type="submit"
-          class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-        >
-          {{ prefs.t.issue.create }}
-        </button>
-      </div>
-    </form>
-  </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-medium"
+            @click="ws.showCreateProjectModal = false"
+          >
+            {{ prefs.t.issue.cancel }}
+          </button>
+          <button
+            type="submit"
+            class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+          >
+            {{ prefs.t.issue.create }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </Transition>
 </template>

@@ -765,72 +765,74 @@ onUnmounted(() => {
     </section>
 
     <!-- Complete Sprint Modal -->
-    <div
-      v-if="completingSprint"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-    >
-      <div class="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] p-5 space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
-            {{ prefs.t.backlog.completeModalTitle }} — {{ completingSprint.name }}
-          </h3>
-          <button type="button" @click="completingSprint = null">
-            <X class="w-4 h-4 text-slate-400" aria-hidden="true" />
-          </button>
-        </div>
+    <Transition name="dialog">
+      <div
+        v-if="completingSprint"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+      >
+        <div class="dialog-surface w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {{ prefs.t.backlog.completeModalTitle }} — {{ completingSprint?.name }}
+            </h3>
+            <button type="button" @click="completingSprint = null">
+              <X class="w-4 h-4 text-slate-400" aria-hidden="true" />
+            </button>
+          </div>
 
-        <p class="text-xs text-slate-600 dark:text-slate-300">{{ prefs.t.backlog.completeSummary }}</p>
+          <p class="text-xs text-slate-600 dark:text-slate-300">{{ prefs.t.backlog.completeSummary }}</p>
 
-        <div class="grid grid-cols-2 gap-3 text-center">
-          <div class="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900">
-            <div class="text-lg font-bold text-emerald-700 dark:text-emerald-300">
-              {{ issuesForSprint(completingSprint.id).filter((i) => ws.isDoneStatus(i.status)).length }}
+          <div class="grid grid-cols-2 gap-3 text-center">
+            <div class="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900">
+              <div class="text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                {{ issuesForSprint(completingSprint?.id || '').filter((i) => ws.isDoneStatus(i.status)).length }}
+              </div>
+              <div class="text-[11px] text-emerald-700/80 dark:text-emerald-400">
+                {{ prefs.t.backlog.CompletedCount }}
+              </div>
             </div>
-            <div class="text-[11px] text-emerald-700/80 dark:text-emerald-400">
-              {{ prefs.t.backlog.CompletedCount }}
+            <div class="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
+              <div class="text-lg font-bold text-amber-700 dark:text-amber-300">
+                {{ issuesForSprint(completingSprint?.id || '').filter((i) => !ws.isDoneStatus(i.status)).length }}
+              </div>
+              <div class="text-[11px] text-amber-700/80 dark:text-amber-400">
+                {{ prefs.t.backlog.UnfinishedCount }}
+              </div>
             </div>
           </div>
-          <div class="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
-            <div class="text-lg font-bold text-amber-700 dark:text-amber-300">
-              {{ issuesForSprint(completingSprint.id).filter((i) => !ws.isDoneStatus(i.status)).length }}
-            </div>
-            <div class="text-[11px] text-amber-700/80 dark:text-amber-400">
-              {{ prefs.t.backlog.UnfinishedCount }}
-            </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {{ prefs.t.backlog.moveUnfinishedTo }}
+            </label>
+            <select
+              v-model="moveUnfinishedTarget"
+              class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+            >
+              <option value="">{{ prefs.t.backlog.backlogPool }}</option>
+              <option v-for="s in plannedSprints" :key="s.id" :value="s.id">{{ s.name }}</option>
+            </select>
           </div>
-        </div>
 
-        <div>
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-            {{ prefs.t.backlog.moveUnfinishedTo }}
-          </label>
-          <select
-            v-model="moveUnfinishedTarget"
-            class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-          >
-            <option value="">{{ prefs.t.backlog.backlogPool }}</option>
-            <option v-for="s in plannedSprints" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </select>
-        </div>
-
-        <div class="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
-            @click="completingSprint = null"
-          >
-            {{ prefs.t.issue.cancel }}
-          </button>
-          <button
-            type="button"
-            class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
-            @click="confirmCompleteSprint"
-          >
-            {{ prefs.t.backlog.completeSprint }}
-          </button>
+          <div class="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+              @click="completingSprint = null"
+            >
+              {{ prefs.t.issue.cancel }}
+            </button>
+            <button
+              type="button"
+              class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+              @click="confirmCompleteSprint"
+            >
+              {{ prefs.t.backlog.completeSprint }}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
 
     <!-- Physical Floating Lifted Backlog/Sprint Row Overlay -->
     <Teleport to="body">

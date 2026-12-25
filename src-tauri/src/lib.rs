@@ -2,7 +2,7 @@ pub mod commands;
 pub mod db;
 pub mod models;
 
-use db::DbState;
+use db::{DbState, DbStorageState, DATABASE_FILENAME};
 use std::sync::Mutex;
 use tauri::Manager;
 #[cfg(desktop)]
@@ -21,10 +21,23 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
-            let db_path = app_data_dir.join("taskstracer.sqlite3");
+            let config_dir = app
+                .path()
+                .app_config_dir()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            std::fs::create_dir_all(&config_dir)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let default_db_path = app_data_dir.join(DATABASE_FILENAME);
+            let config_path = config_dir.join("database-location.txt");
+            let db_path = db::resolve_database_path(&default_db_path, &config_path)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let conn = db::init_connection(&db_path)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(DbState(Mutex::new(conn)));
+            app.manage(DbStorageState {
+                current_path: Mutex::new(db_path),
+                config_path,
+            });
 
             #[cfg(desktop)]
             {
@@ -101,6 +114,8 @@ pub fn run() {
             commands::list_activities_cmd,
             commands::export_backup_cmd,
             commands::import_backup_cmd,
+            commands::get_database_location_cmd,
+            commands::migrate_database_storage_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TasksTracer Tauri application");

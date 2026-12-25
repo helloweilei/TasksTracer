@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Check,
   ChevronDown,
@@ -16,6 +16,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { boardColumnColor } from '@/components/board/columnColor';
 import type { BoardColumn, IssueStatus } from '@/types/domain';
 
+const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const prefs = usePreferencesStore();
@@ -493,6 +494,21 @@ function onBackdropEscape() {
   emit('close');
 }
 
+watch(
+  () => props.open,
+  (open) => {
+    if (open) return;
+    resetRowDragImmediately();
+    newColumnName.value = '';
+    editingStatus.value = null;
+    editName.value = '';
+    errorMessage.value = '';
+    warningStatus.value = null;
+    warningMessage.value = '';
+    confirmingDeleteStatus.value = null;
+  },
+);
+
 onMounted(() => {
   window.addEventListener('pointermove', onWindowPointerMove);
   window.addEventListener('pointerup', onWindowPointerUp);
@@ -511,20 +527,22 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
-    <div
-      class="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
-      role="presentation"
-      @keydown.esc="onBackdropEscape"
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        :aria-label="prefs.t.board.manageColumnsTitle"
-        :class="[
-          'w-full max-w-lg overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#11162A]',
-          suppressRowFlip ? 'swimlane-row-no-flip' : '',
-        ]"
+    <Transition name="dialog">
+      <div
+        v-if="props.open"
+        class="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
+        role="presentation"
+        @keydown.esc="onBackdropEscape"
       >
+        <section
+          role="dialog"
+          aria-modal="true"
+          :aria-label="prefs.t.board.manageColumnsTitle"
+          :class="[
+            'dialog-surface w-full max-w-lg overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#11162A]',
+            suppressRowFlip ? 'swimlane-row-no-flip' : '',
+          ]"
+        >
         <header class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div class="min-w-0">
             <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -755,8 +773,9 @@ onUnmounted(() => {
             {{ errorMessage }}
           </p>
         </form>
-      </section>
-    </div>
+        </section>
+      </div>
+    </Transition>
 
     <!-- Physical Floating Lifted Swimlane Row Overlay -->
     <div

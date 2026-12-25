@@ -18,7 +18,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import IssueBadges from '@/components/common/IssueBadges.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
-import type { IssuePriority, IssueStatus, IssueType } from '@/types/domain';
+import type { IssueDetailPayload, IssuePriority, IssueStatus, IssueType } from '@/types/domain';
 
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
@@ -33,6 +33,7 @@ const previewFocusTarget = ref<HTMLElement | null>(null);
 const imageZoom = ref(1);
 const imageOffsetX = ref(0);
 const imageOffsetY = ref(0);
+const leavingIssueDetail = ref<IssueDetailPayload | null>(null);
 const imageTransform = computed(
   () => `translate3d(${imageOffsetX.value}px, ${imageOffsetY.value}px, 0) scale(${imageZoom.value})`,
 );
@@ -46,11 +47,28 @@ const workHours = ref<number>(1.5);
 const workDate = ref<string>(new Date().toISOString().slice(0, 10));
 const workNote = ref<string>('');
 
-const issue = computed(() => ws.issueDetail?.issue || null);
-const subtasks = computed(() => ws.issueDetail?.subtasks || []);
-const comments = computed(() => ws.issueDetail?.comments || []);
-const worklogs = computed(() => ws.issueDetail?.worklogs || []);
-const activities = computed(() => ws.issueDetail?.activities || []);
+const displayedIssueDetail = computed(() => ws.issueDetail || leavingIssueDetail.value);
+const issue = computed(() => displayedIssueDetail.value?.issue || null);
+const subtasks = computed(() => displayedIssueDetail.value?.subtasks || []);
+const comments = computed(() => displayedIssueDetail.value?.comments || []);
+const worklogs = computed(() => displayedIssueDetail.value?.worklogs || []);
+const activities = computed(() => displayedIssueDetail.value?.activities || []);
+
+watch(
+  () => ws.selectedIssueId,
+  (issueId, previousIssueId) => {
+    if (issueId) {
+      leavingIssueDetail.value = null;
+    } else if (previousIssueId && ws.issueDetail) {
+      leavingIssueDetail.value = ws.issueDetail;
+    }
+  },
+  { flush: 'sync' },
+);
+
+function clearLeavingIssueDetail() {
+  leavingIssueDetail.value = null;
+}
 
 function handleDescriptionImageClick(event: MouseEvent) {
   const target = event.target;
@@ -266,15 +284,16 @@ function formatActionLabel(action: string): string {
 </script>
 
 <template>
-  <div
-    v-if="ws.selectedIssueId"
-    class="fixed inset-0 z-40 flex justify-end bg-slate-950/50 backdrop-blur-[1px]"
-  >
-    <aside
-      role="dialog"
-      aria-modal="true"
-      class="w-full max-w-4xl h-full flex flex-col bg-white dark:bg-[#0E1223] border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+  <Transition name="drawer" @after-leave="clearLeavingIssueDetail">
+    <div
+      v-if="ws.selectedIssueId"
+      class="fixed inset-0 z-40 flex justify-end bg-slate-950/50 backdrop-blur-[1px]"
     >
+      <aside
+        role="dialog"
+        aria-modal="true"
+        class="drawer-surface w-full max-w-4xl h-full flex flex-col bg-white dark:bg-[#0E1223] border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+      >
       <!-- Top Drawer Bar -->
       <div
         class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#11162A]"
@@ -899,48 +918,53 @@ function formatActionLabel(action: string): string {
           </div>
         </div>
       </div>
-    </aside>
-  </div>
+      </aside>
+    </div>
+  </Transition>
 
   <Teleport to="body">
-    <div
-      v-if="previewImage"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="prefs.t.issue.imagePreview"
-      class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
-      @click.self="closeImagePreview"
-      @wheel.prevent="zoomPreviewImage"
-    >
-      <button
-        ref="previewCloseButton"
-        type="button"
-        :aria-label="prefs.t.issue.closeImagePreview"
-        class="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-        @click="closeImagePreview"
-      >
-        <X class="h-5 w-5" aria-hidden="true" />
-      </button>
-      <img
-        :src="previewImage.src"
-        :alt="previewImage.alt"
-        :style="{ transform: imageTransform }"
-        class="max-h-[85vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
-        @click.stop
-      />
+    <Transition name="dialog">
       <div
-        class="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full bg-white/10 px-3 py-2 text-xs text-white backdrop-blur-sm"
+        v-if="previewImage"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="prefs.t.issue.imagePreview"
+        class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
+        @click.self="closeImagePreview"
+        @wheel.prevent="zoomPreviewImage"
       >
-        <span>{{ prefs.t.issue.imageZoomHint }} · {{ Math.round(imageZoom * 100) }}%</span>
         <button
-          v-if="imageZoom !== 1"
+          ref="previewCloseButton"
           type="button"
-          class="font-semibold underline underline-offset-2 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          @click="resetImageZoom"
+          :aria-label="prefs.t.issue.closeImagePreview"
+          class="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          @click="closeImagePreview"
         >
-          {{ prefs.t.issue.resetImageZoom }}
+          <X class="h-5 w-5" aria-hidden="true" />
         </button>
+        <div class="dialog-surface flex items-center justify-center">
+          <img
+            :src="previewImage.src"
+            :alt="previewImage.alt"
+            :style="{ transform: imageTransform }"
+            class="max-h-[85vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+            @click.stop
+          />
+        </div>
+        <div
+          class="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full bg-white/10 px-3 py-2 text-xs text-white backdrop-blur-sm"
+        >
+          <span>{{ prefs.t.issue.imageZoomHint }} · {{ Math.round(imageZoom * 100) }}%</span>
+          <button
+            v-if="imageZoom !== 1"
+            type="button"
+            class="font-semibold underline underline-offset-2 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            @click="resetImageZoom"
+          >
+            {{ prefs.t.issue.resetImageZoom }}
+          </button>
+        </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>

@@ -99,16 +99,17 @@ function selectIssue(id: string) {
 </script>
 
 <template>
-  <div
-    v-if="ws.showCommandPalette"
-    class="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-slate-950/60 p-4"
-    @click.self="ws.showCommandPalette = false"
-  >
+  <Transition name="dialog">
     <div
-      role="dialog"
-      aria-modal="true"
-      class="w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] shadow-2xl overflow-hidden"
+      v-if="ws.showCommandPalette"
+      class="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-slate-950/60 p-4"
+      @click.self="ws.showCommandPalette = false"
     >
+      <div
+        role="dialog"
+        aria-modal="true"
+        class="dialog-surface w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] shadow-2xl overflow-hidden"
+      >
       <!-- Search Input -->
       <div class="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
         <Search class="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
@@ -170,6 +171,7 @@ function selectIssue(id: string) {
           {{ prefs.t.command.noResults }}
         </div>
       </div>
+      </div>
     </div>
-  </div>
+  </Transition>
 </template>

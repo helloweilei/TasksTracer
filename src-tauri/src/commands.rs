@@ -1,6 +1,7 @@
-use crate::db::{self, DbState};
+use crate::db::{self, DbState, DbStorageState};
 use crate::models::*;
 use serde::Serialize;
+use std::path::Path;
 use tauri::State;
 
 #[derive(Debug, Serialize)]
@@ -287,4 +288,58 @@ pub fn import_backup_cmd(
         .map_err(|e| format!("Invalid backup JSON format: {e}"))?;
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     db::import_backup(&conn, bundle)
+}
+
+#[tauri::command]
+pub fn get_database_location_cmd(storage: State<'_, DbStorageState>) -> Result<String, String> {
+    let path = storage
+        .current_path
+        .lock()
+        .map_err(|error| error.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn migrate_database_storage_cmd(
+    state: State<'_, DbState>,
+    storage: State<'_, DbStorageState>,
+    directory_path: String,
+) -> Result<String, String> {
+    let directory_path = Path::new(directory_path.trim());
+    if directory_path.as_os_str().is_empty() {
+        return Err("Target directory path is empty.".into());
+    }
+
+    let mut connection = state.0.lock().map_err(|error| error.to_string())?;
+    let mut current_path = storage
+        .current_path
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let target_directory = directory_path
+        .canonicalize()
+        .map_err(|error| format!("Cannot access target directory: {error}"))?;
+    if !target_directory.is_dir() {
+        return Err("Target location must be an existing directory.".into());
+    }
+    let current_directory = current_path
+        .parent()
+        .ok_or_else(|| "Current database path has no parent directory.".to_string())?
+        .canonicalize()
+        .map_err(|error| format!("Cannot access current database directory: {error}"))?;
+    if target_directory == current_directory {
+        return Ok(current_path.to_string_lossy().into_owned());
+    }
+
+    let (new_connection, new_path) = db::migrate_database_file(&connection, &target_directory)?;
+    if let Err(error) = db::persist_database_path(&storage.config_path, &new_path) {
+        drop(new_connection);
+        return match db::remove_database_files(&new_path) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(format!("{error}; target cleanup failed: {cleanup_error}")),
+        };
+    }
+
+    *connection = new_connection;
+    *current_path = new_path.clone();
+    Ok(new_path.to_string_lossy().into_owned())
 }

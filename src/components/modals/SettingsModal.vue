@@ -1,9 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { Database, Download, Pencil, Search, Trash2, Upload, UserRound, X } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import {
+  Database,
+  Download,
+  FolderOpen,
+  Pencil,
+  Search,
+  Trash2,
+  Upload,
+  UserRound,
+  X,
+} from 'lucide-vue-next';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
-import { isTauriRuntime } from '@/services/api';
+import { api, isTauriRuntime } from '@/services/api';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
@@ -12,10 +22,16 @@ import type { Member } from '@/types/domain';
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 
-const activeTab = ref<'backup' | 'members'>('backup');
+const activeTab = ref<'data' | 'members'>('data');
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const isDesktopRuntime = isTauriRuntime();
+const currentDatabasePath = ref('');
+const isLoadingDatabasePath = ref(false);
+const databasePathLoadFailed = ref(false);
+const pendingStorageDirectory = ref<string | null>(null);
+const isMigratingStorage = ref(false);
 const tabs = computed(() => [
-  { id: 'backup' as const, label: prefs.t.settings.backupTab, icon: Database },
+  { id: 'data' as const, label: prefs.t.settings.dataTab, icon: Database },
   { id: 'members' as const, label: prefs.t.settings.membersTab, icon: UserRound },
 ]);
 const memberSearch = ref('');
@@ -32,6 +48,59 @@ const filteredMembers = computed(() => {
     [member.name, member.email, member.role].some((value) => value.toLocaleLowerCase().includes(query)),
   );
 });
+
+watch(
+  () => ws.showSettingsModal,
+  async (isOpen) => {
+    if (!isOpen || !isDesktopRuntime) return;
+    isLoadingDatabasePath.value = true;
+    databasePathLoadFailed.value = false;
+    try {
+      currentDatabasePath.value = await api.getDatabaseLocation();
+    } catch (error) {
+      databasePathLoadFailed.value = true;
+      ws.pushToast(String(error), 'error');
+    } finally {
+      isLoadingDatabasePath.value = false;
+    }
+  },
+);
+
+async function chooseStorageDirectory() {
+  try {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: prefs.t.settings.chooseStorageDirectory,
+    });
+    if (typeof selected === 'string' && selected) {
+      pendingStorageDirectory.value = selected;
+    }
+  } catch (error) {
+    ws.pushToast(String(error), 'error');
+  }
+}
+
+async function confirmStorageMigration() {
+  const directory = pendingStorageDirectory.value;
+  if (!directory || isMigratingStorage.value) return;
+
+  isMigratingStorage.value = true;
+  try {
+    const newPath = await api.migrateDatabaseStorage(directory);
+    pendingStorageDirectory.value = null;
+    if (newPath === currentDatabasePath.value) {
+      ws.pushToast(prefs.t.settings.storageSameLocation);
+    } else {
+      currentDatabasePath.value = newPath;
+      ws.pushToast(prefs.t.settings.storageMigrationSuccess);
+    }
+  } catch (error) {
+    ws.pushToast(String(error), 'error');
+  } finally {
+    isMigratingStorage.value = false;
+  }
+}
 
 async function handleExportJson() {
   try {
@@ -140,16 +209,17 @@ async function deletePendingMember() {
 </script>
 
 <template>
-  <div
-    v-if="ws.showSettingsModal"
-    class="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/60 p-4"
-  >
-    <section
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-modal-title"
-      class="flex h-[min(620px,calc(100vh-2rem))] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] shadow-2xl"
+  <Transition name="dialog">
+    <div
+      v-if="ws.showSettingsModal"
+      class="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/60 p-4"
     >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        class="dialog-surface flex h-[min(620px,calc(100vh-2rem))] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] shadow-2xl"
+      >
       <header class="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-3.5">
         <h2 id="settings-modal-title" class="text-sm font-bold text-slate-900 dark:text-slate-100">
           {{ prefs.t.settings.settingsTitle }}
@@ -191,10 +261,10 @@ async function deletePendingMember() {
 
         <main class="min-w-0 flex-1 overflow-y-auto p-5">
           <section
-            v-if="activeTab === 'backup'"
-            id="settings-panel-backup"
+            v-if="activeTab === 'data'"
+            id="settings-panel-data"
             role="tabpanel"
-            aria-labelledby="settings-tab-backup"
+            aria-labelledby="settings-tab-data"
             class="space-y-4"
           >
             <div class="flex items-center gap-2">
@@ -232,6 +302,94 @@ async function deletePendingMember() {
                 @change="onWebFileSelected"
               />
             </div>
+
+            <section class="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div class="flex items-center gap-2">
+                <Database class="h-4 w-4 text-blue-500" aria-hidden="true" />
+                <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {{ prefs.t.settings.dataStorageTitle }}
+                </h3>
+              </div>
+              <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                {{ prefs.t.settings.dataStorageDesc }}
+              </p>
+
+              <template v-if="isDesktopRuntime">
+                <div class="space-y-1">
+                  <span class="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {{ prefs.t.settings.currentStoragePath }}
+                  </span>
+                  <code
+                    class="block break-all rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                  >
+                    {{
+                      isLoadingDatabasePath
+                        ? prefs.t.settings.loadingStoragePath
+                        : databasePathLoadFailed || !currentDatabasePath
+                          ? prefs.t.settings.storagePathLoadError
+                          : currentDatabasePath
+                    }}
+                  </code>
+                </div>
+
+                <div
+                  v-if="pendingStorageDirectory"
+                  class="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/70 dark:bg-amber-950/30"
+                  role="group"
+                  :aria-label="prefs.t.settings.confirmStorageMigrationTitle"
+                >
+                  <div>
+                    <h4 class="text-xs font-bold text-amber-900 dark:text-amber-200">
+                      {{ prefs.t.settings.confirmStorageMigrationTitle }}
+                    </h4>
+                    <p class="mt-1 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                      {{ prefs.t.settings.confirmStorageMigrationDesc }}
+                    </p>
+                  </div>
+                  <code class="block break-all rounded-md bg-white/70 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
+                    {{ pendingStorageDirectory }}
+                  </code>
+                  <div class="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      :disabled="isMigratingStorage"
+                      class="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-50 dark:border-slate-700"
+                      @click="pendingStorageDirectory = null"
+                    >
+                      {{ prefs.t.settings.cancelStorageMigration }}
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="isMigratingStorage"
+                      class="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
+                      @click="confirmStorageMigration"
+                    >
+                      {{
+                        isMigratingStorage
+                          ? prefs.t.settings.storageMigrationInProgress
+                          : prefs.t.settings.confirmStorageMigration
+                      }}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  :disabled="isLoadingDatabasePath || isMigratingStorage"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                  @click="chooseStorageDirectory"
+                >
+                  <FolderOpen class="h-4 w-4" aria-hidden="true" />
+                  <span>{{ prefs.t.settings.chooseStorageDirectory }}</span>
+                </button>
+              </template>
+              <p
+                v-else
+                class="rounded-lg border border-dashed border-slate-300 p-3 text-xs leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400"
+              >
+                {{ prefs.t.settings.browserStorageLocation }}
+              </p>
+            </section>
           </section>
 
           <section
@@ -378,6 +536,7 @@ async function deletePendingMember() {
           </section>
         </main>
       </div>
-    </section>
-  </div>
+      </section>
+    </div>
+  </Transition>
 </template>

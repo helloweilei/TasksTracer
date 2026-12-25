@@ -124,6 +124,49 @@ body.kanban-column-dragging * {
   transition: none !important;
 }
 
+.dialog-enter-active,
+.dialog-leave-active {
+  transition: opacity 180ms ease;
+}
+
+.dialog-enter-active .dialog-surface,
+.dialog-leave-active .dialog-surface {
+  transition:
+    opacity 180ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dialog-enter-from,
+.dialog-leave-to {
+  opacity: 0;
+}
+
+.dialog-enter-from .dialog-surface,
+.dialog-leave-to .dialog-surface {
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+}
+
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: opacity 240ms ease;
+}
+
+.drawer-enter-active .drawer-surface,
+.drawer-leave-active .drawer-surface {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+}
+
+.drawer-enter-from .drawer-surface,
+.drawer-leave-to .drawer-surface {
+  transform: translateX(100%);
+}
+
 .rich-text-toolbar-button {
   display: inline-flex;
   width: 2.25rem;

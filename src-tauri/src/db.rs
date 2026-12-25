@@ -1,11 +1,19 @@
 use crate::models::*;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
+pub const DATABASE_FILENAME: &str = "taskstracer.sqlite3";
+
 pub struct DbState(pub Mutex<Connection>);
+
+pub struct DbStorageState {
+    pub current_path: Mutex<PathBuf>,
+    pub config_path: PathBuf,
+}
 
 fn now_iso() -> String {
     Utc::now().to_rfc3339()
@@ -26,6 +34,165 @@ pub fn init_connection(db_path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(db_path).map_err(|e| format!("Failed to open SQLite DB: {e}"))?;
     init_schema_and_seed(&conn)?;
     Ok(conn)
+}
+
+pub fn resolve_database_path(default_path: &Path, config_path: &Path) -> Result<PathBuf, String> {
+    let configured_path = match std::fs::read_to_string(config_path) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(default_path.to_path_buf());
+        }
+        Err(error) => return Err(format!("Failed to read database location: {error}")),
+    };
+
+    let configured_path = PathBuf::from(configured_path.trim());
+    if configured_path.as_os_str().is_empty() {
+        return Err("Configured database location is empty.".into());
+    }
+    if !configured_path.is_file() {
+        return Err(format!(
+            "Configured database file was not found: {}",
+            configured_path.display()
+        ));
+    }
+    Ok(configured_path)
+}
+
+pub fn persist_database_path(config_path: &Path, database_path: &Path) -> Result<(), String> {
+    let parent = config_path
+        .parent()
+        .ok_or_else(|| "Database location config has no parent directory.".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("Failed to create database config directory: {error}"))?;
+
+    let temporary_path = config_path.with_extension(format!("tmp-{}", Uuid::new_v4()));
+    let write_result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+            .map_err(|error| format!("Failed to create database location config: {error}"))?;
+        file.write_all(database_path.to_string_lossy().as_bytes())
+            .map_err(|error| format!("Failed to write database location config: {error}"))?;
+        file.sync_all()
+            .map_err(|error| format!("Failed to flush database location config: {error}"))?;
+        std::fs::rename(&temporary_path, config_path)
+            .map_err(|error| format!("Failed to save database location config: {error}"))?;
+        Ok(())
+    })();
+
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&temporary_path);
+    }
+    write_result
+}
+
+pub fn migrate_database_file(
+    source: &Connection,
+    target_directory: &Path,
+) -> Result<(Connection, PathBuf), String> {
+    let target_directory = target_directory
+        .canonicalize()
+        .map_err(|error| format!("Cannot access target directory: {error}"))?;
+    if !target_directory.is_dir() {
+        return Err("Target location must be an existing directory.".into());
+    }
+
+    let target_path = target_directory.join(DATABASE_FILENAME);
+    if target_path.exists() {
+        return Err(format!(
+            "A database already exists in the selected directory: {}",
+            target_path.display()
+        ));
+    }
+
+    let temporary_path = target_directory.join(format!(
+        ".{DATABASE_FILENAME}.migration-{}.tmp",
+        Uuid::new_v4()
+    ));
+    let temporary_path_string = temporary_path.to_string_lossy().into_owned();
+    if let Err(error) = source.execute("VACUUM INTO ?1", [&temporary_path_string]) {
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Failed to copy the active database: {error}"));
+    }
+
+    let validation_result = (|| {
+        let validation_connection = Connection::open(&temporary_path)
+            .map_err(|error| format!("Failed to open migrated database copy: {error}"))?;
+        let integrity: String = validation_connection
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .map_err(|error| format!("Failed to validate migrated database: {error}"))?;
+        if integrity != "ok" {
+            return Err(format!(
+                "Migrated database integrity check failed: {integrity}"
+            ));
+        }
+        get_bootstrap(&validation_connection)
+            .map_err(|error| format!("Migrated database validation failed: {error}"))?;
+        validation_connection
+            .close()
+            .map_err(|(_, error)| format!("Failed to close migrated database copy: {error}"))?;
+        Ok(())
+    })();
+    if let Err(error) = validation_result {
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(error);
+    }
+
+    if let Err(error) = std::fs::rename(&temporary_path, &target_path) {
+        let cleanup_error = std::fs::remove_file(&temporary_path).err();
+        return Err(match cleanup_error {
+            Some(cleanup_error) => format!(
+                "Failed to finalize migrated database file: {error}; temporary file cleanup failed: {cleanup_error}"
+            ),
+            None => format!("Failed to finalize migrated database file: {error}"),
+        });
+    }
+
+    let migrated_connection = match init_connection(&target_path) {
+        Ok(connection) => connection,
+        Err(error) => {
+            let cleanup_error = remove_database_files(&target_path).err();
+            return Err(match cleanup_error {
+                Some(cleanup_error) => {
+                    format!("{error}; failed to remove incomplete target: {cleanup_error}")
+                }
+                None => error,
+            });
+        }
+    };
+    if let Err(error) = get_bootstrap(&migrated_connection) {
+        drop(migrated_connection);
+        let cleanup_error = remove_database_files(&target_path).err();
+        return Err(match cleanup_error {
+            Some(cleanup_error) => {
+                format!("Migrated database could not be loaded: {error}; cleanup failed: {cleanup_error}")
+            }
+            None => format!("Migrated database could not be loaded: {error}"),
+        });
+    }
+
+    Ok((migrated_connection, target_path))
+}
+
+pub fn remove_database_files(database_path: &Path) -> Result<(), String> {
+    let mut paths = vec![database_path.to_path_buf()];
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = database_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        paths.push(PathBuf::from(sidecar));
+    }
+
+    for path in paths {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Failed to remove {}: {error}", path.display()));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
@@ -2510,6 +2677,51 @@ pub fn import_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_migrates_database_and_persists_selected_location() {
+        let root = std::env::temp_dir().join(format!("taskstracer-migration-{}", Uuid::new_v4()));
+        let source_directory = root.join("source");
+        let target_directory = root.join("target");
+        std::fs::create_dir_all(&source_directory).expect("create source directory");
+        std::fs::create_dir_all(&target_directory).expect("create target directory");
+
+        let source_path = source_directory.join(DATABASE_FILENAME);
+        let source_connection = init_connection(&source_path).expect("initialize source database");
+        let source_bootstrap = get_bootstrap(&source_connection).expect("read source database");
+        let (target_connection, target_path) =
+            migrate_database_file(&source_connection, &target_directory)
+                .expect("migrate source database");
+
+        assert!(source_path.is_file());
+        assert!(target_path.is_file());
+        let target_bootstrap = get_bootstrap(&target_connection).expect("read migrated database");
+        assert_eq!(target_bootstrap.issues.len(), source_bootstrap.issues.len());
+        assert_eq!(
+            target_bootstrap.projects.len(),
+            source_bootstrap.projects.len()
+        );
+        assert!(migrate_database_file(&source_connection, &target_directory).is_err());
+
+        let config_path = root.join("config").join("database-location.txt");
+        persist_database_path(&config_path, &target_path).expect("persist database location");
+        assert_eq!(
+            resolve_database_path(&source_path, &config_path).expect("read configured location"),
+            target_path
+        );
+        persist_database_path(&config_path, &source_path).expect("update database location");
+        assert_eq!(
+            resolve_database_path(&target_path, &config_path).expect("read updated location"),
+            source_path
+        );
+        persist_database_path(&config_path, &target_path).expect("restore migrated location");
+
+        drop(target_connection);
+        drop(source_connection);
+        remove_database_files(&target_path).expect("remove migrated database");
+        assert!(resolve_database_path(&source_path, &config_path).is_err());
+        std::fs::remove_dir_all(root).expect("remove migration test directory");
+    }
 
     #[test]
     fn test_project_board_column_crud_and_delete_guards() {

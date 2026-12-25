@@ -389,6 +389,18 @@ export const api = {
     };
   },
 
+  async getDatabaseLocation(): Promise<string> {
+    if (!isTauriRuntime()) return '';
+    return invoke<string>('get_database_location_cmd');
+  },
+
+  async migrateDatabaseStorage(directoryPath: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      throw new Error('Changing the database location is only available in the desktop app.');
+    }
+    return invoke<string>('migrate_database_storage_cmd', { directoryPath });
+  },
+
   async createMember(input: CreateMemberInput): Promise<Member> {
     if (isTauriRuntime()) {
       return invoke<Member>('create_member_cmd', { input });

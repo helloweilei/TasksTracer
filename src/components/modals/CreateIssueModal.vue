@@ -23,6 +23,7 @@ const estimatedHours = ref<number>(4);
 const component = ref<string>('');
 const labelsRaw = ref<string>('');
 const dueDate = ref<string>('');
+const isSubmitting = ref(false);
 
 watch(
   () => ws.showCreateIssueModal,
@@ -48,56 +49,71 @@ watch(
 );
 
 async function handleSubmit() {
-  if (!projectId.value || !title.value.trim()) return;
-  const created = await ws.createIssue({
-    projectId: projectId.value,
-    title: title.value.trim(),
-    description: description.value,
-    issueType: issueType.value,
-    status: status.value,
-    priority: priority.value,
-    assigneeId: assigneeId.value || null,
-    reporterId: prefs.currentUserId,
-    sprintId: sprintId.value || null,
-    parentId: parentId.value || null,
-    storyPoints: storyPoints.value.trim() === '' ? null : Number(storyPoints.value),
-    estimatedHours: Number(estimatedHours.value || 0),
-    labels: labelsRaw.value
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-    component: component.value.trim(),
-    dueDate: dueDate.value || null,
-  });
-  if (created) {
-    ws.showCreateIssueModal = false;
+  if (isSubmitting.value) return;
+  if (!projectId.value) {
+    ws.pushToast(prefs.t.issue.selectProjectRequired, 'error');
+    return;
+  }
+  if (!title.value.trim()) {
+    ws.pushToast(prefs.t.issue.titleRequired, 'error');
+    return;
+  }
+
+  isSubmitting.value = true;
+  try {
+    const created = await ws.createIssue({
+      projectId: projectId.value,
+      title: title.value.trim(),
+      description: description.value,
+      issueType: issueType.value,
+      status: status.value,
+      priority: priority.value,
+      assigneeId: assigneeId.value || null,
+      reporterId: prefs.currentUserId,
+      sprintId: sprintId.value || null,
+      parentId: parentId.value || null,
+      storyPoints: storyPoints.value.trim() === '' ? null : Number(storyPoints.value),
+      estimatedHours: Number(estimatedHours.value || 0),
+      labels: labelsRaw.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      component: component.value.trim(),
+      dueDate: dueDate.value || null,
+    });
+    if (created) {
+      ws.showCreateIssueModal = false;
+    }
+  } finally {
+    isSubmitting.value = false;
   }
 }
 </script>
 
 <template>
-  <div
-    v-if="ws.showCreateIssueModal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-  >
-    <form
-      role="dialog"
-      aria-modal="true"
-      class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] shadow-2xl overflow-hidden"
-      @submit.prevent="handleSubmit"
+  <Transition name="dialog">
+    <div
+      v-if="ws.showCreateIssueModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
     >
-      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
-        <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.app.createIssue }}</h2>
-        <button
-          type="button"
-          class="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          @click="ws.showCreateIssueModal = false"
-        >
-          <X class="w-4 h-4" aria-hidden="true" />
-        </button>
-      </div>
+      <form
+        role="dialog"
+        aria-modal="true"
+        class="dialog-surface w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#11162A] shadow-2xl overflow-hidden"
+        @submit.prevent="handleSubmit"
+      >
+        <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ prefs.t.app.createIssue }}</h2>
+          <button
+            type="button"
+            class="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            @click="ws.showCreateIssueModal = false"
+          >
+            <X class="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
 
-      <div class="p-5 overflow-y-auto space-y-4 text-xs">
+        <div class="p-5 overflow-y-auto space-y-4 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -105,6 +121,7 @@ async function handleSubmit() {
             </label>
             <select
               v-model="projectId"
+              required
               class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
             >
               <option v-for="p in ws.projects" :key="p.id" :value="p.id">{{ p.key }} — {{ p.name }}</option>
@@ -288,23 +305,25 @@ async function handleSubmit() {
             />
           </div>
         </div>
-      </div>
+        </div>
 
-      <div class="flex justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E1223]">
-        <button
-          type="button"
-          class="px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
-          @click="ws.showCreateIssueModal = false"
-        >
-          {{ prefs.t.issue.cancel }}
-        </button>
-        <button
-          type="submit"
-          class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
-        >
-          {{ prefs.t.issue.create }}
-        </button>
-      </div>
-    </form>
-  </div>
+        <div class="flex justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E1223]">
+          <button
+            type="button"
+            class="px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+            @click="ws.showCreateIssueModal = false"
+          >
+            {{ prefs.t.issue.cancel }}
+          </button>
+          <button
+            type="submit"
+            :disabled="isSubmitting"
+            class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+          >
+            {{ isSubmitting ? prefs.t.issue.creating : prefs.t.issue.create }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </Transition>
 </template>
