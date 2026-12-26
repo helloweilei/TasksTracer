@@ -174,6 +174,33 @@ pub fn delete_sprint_cmd(state: State<'_, DbState>, sprint_id: String) -> Result
 }
 
 #[tauri::command]
+pub fn create_project_document_cmd(
+    state: State<'_, DbState>,
+    input: CreateProjectDocumentInput,
+) -> Result<ProjectDocument, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::create_project_document(&conn, input)
+}
+
+#[tauri::command]
+pub fn update_project_document_cmd(
+    state: State<'_, DbState>,
+    input: UpdateProjectDocumentInput,
+) -> Result<ProjectDocument, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::update_project_document(&conn, input)
+}
+
+#[tauri::command]
+pub fn delete_project_document_cmd(
+    state: State<'_, DbState>,
+    document_id: String,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::delete_project_document(&conn, &document_id)
+}
+
+#[tauri::command]
 pub fn create_issue_cmd(
     state: State<'_, DbState>,
     input: CreateIssueInput,

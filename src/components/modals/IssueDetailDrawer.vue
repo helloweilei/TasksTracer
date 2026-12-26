@@ -929,7 +929,7 @@ function formatActionLabel(action: string): string {
         role="dialog"
         aria-modal="true"
         :aria-label="prefs.t.issue.imagePreview"
-        class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-100 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
         @click.self="closeImagePreview"
         @wheel.prevent="zoomPreviewImage"
       >

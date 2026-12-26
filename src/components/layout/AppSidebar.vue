@@ -5,6 +5,7 @@ import {
   ListTodo,
   Table2,
   Zap,
+  BookOpen,
   BarChart3,
   Settings,
   FolderPlus,
@@ -44,6 +45,12 @@ const navItems = computed<{ id: ActiveView; label: string; icon: typeof Kanban; 
     label: prefs.t.nav.epics,
     icon: Zap,
     count: ws.projectEpics.length,
+  },
+  {
+    id: 'documents',
+    label: prefs.t.nav.documents,
+    icon: BookOpen,
+    count: ws.documents.filter((document) => document.projectId === ws.currentProjectId).length,
   },
   {
     id: 'reports',

@@ -8,6 +8,7 @@ import KanbanBoardView from '@/components/board/KanbanBoardView.vue';
 import BacklogSprintView from '@/components/backlog/BacklogSprintView.vue';
 import IssueTableView from '@/components/issues/IssueTableView.vue';
 import EpicsRoadmapView from '@/components/epics/EpicsRoadmapView.vue';
+import ProjectDocumentsView from '@/components/documents/ProjectDocumentsView.vue';
 import ReportsDashboardView from '@/components/reports/ReportsDashboardView.vue';
 import ProjectSettingsView from '@/components/settings/ProjectSettingsView.vue';
 import IssueDetailDrawer from '@/components/modals/IssueDetailDrawer.vue';
@@ -72,6 +73,7 @@ onUnmounted(() => {
         <BacklogSprintView v-else-if="ws.activeView === 'backlog'" />
         <IssueTableView v-else-if="ws.activeView === 'issues'" />
         <EpicsRoadmapView v-else-if="ws.activeView === 'epics'" />
+        <ProjectDocumentsView v-else-if="ws.activeView === 'documents'" />
         <ReportsDashboardView v-else-if="ws.activeView === 'reports'" />
         <ProjectSettingsView v-else-if="ws.activeView === 'settings'" />
       </main>

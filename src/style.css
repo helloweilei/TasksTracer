@@ -259,6 +259,98 @@ body.kanban-column-dragging * {
   margin: 0.2em 0;
 }
 
+.rich-text-content hr {
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+}
+
+.dark .rich-text-content hr {
+  border-top-color: #475569;
+}
+
+.rich-text-content table {
+  width: 100%;
+  margin: 0.75rem 0;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.rich-text-content th,
+.rich-text-content td {
+  border: 1px solid #cbd5e1;
+  padding: 0.45rem 0.65rem;
+}
+
+.rich-text-content th {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+
+.dark .rich-text-content th,
+.dark .rich-text-content td {
+  border-color: #475569;
+}
+
+.dark .rich-text-content th {
+  background: #1e293b;
+}
+
+.markdown-editor {
+  --markdown-heading: #1e3a8a;
+  --markdown-link: #1d4ed8;
+  --markdown-url: #64748b;
+  --markdown-code: #9f1239;
+  --markdown-code-background: #f1f5f9;
+  --markdown-quote: #475569;
+  --markdown-syntax: #64748b;
+  --markdown-placeholder: #94a3b8;
+  --markdown-tooltip-border: #e2e8f0;
+  --markdown-tooltip-background: #ffffff;
+  --markdown-tooltip-text: #1e293b;
+  --markdown-tooltip-selected: #dbeafe;
+  min-height: 55vh;
+}
+
+.dark .markdown-editor {
+  --markdown-heading: #93c5fd;
+  --markdown-link: #60a5fa;
+  --markdown-url: #94a3b8;
+  --markdown-code: #fda4af;
+  --markdown-code-background: #1e293b;
+  --markdown-quote: #cbd5e1;
+  --markdown-syntax: #94a3b8;
+  --markdown-placeholder: #64748b;
+  --markdown-tooltip-border: #334155;
+  --markdown-tooltip-background: #0f172a;
+  --markdown-tooltip-text: #e2e8f0;
+  --markdown-tooltip-selected: #1e3a8a;
+}
+
+.markdown-editor .cm-editor,
+.markdown-editor .cm-editor.cm-focused {
+  min-height: 55vh;
+  outline: none;
+  background: transparent;
+}
+
+.markdown-editor .cm-content {
+  caret-color: #2563eb;
+}
+
+.dark .markdown-editor .cm-content {
+  caret-color: #60a5fa;
+}
+
+.markdown-editor .cm-tooltip-autocomplete {
+  max-width: min(24rem, calc(100vw - 2rem));
+}
+
+.markdown-editor .cm-completionDetail {
+  margin-left: 0.75rem;
+  opacity: 0.7;
+}
+
 .rich-text-content blockquote {
   border-left: 3px solid #94a3b8;
   padding-left: 0.75rem;

@@ -2,7 +2,14 @@ export type IssueType = 'epic' | 'story' | 'task' | 'bug' | 'subtask';
 export type IssueStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | (string & {});
 export type IssuePriority = 'highest' | 'high' | 'medium' | 'low' | 'lowest';
 export type SprintStatus = 'planned' | 'active' | 'completed';
-export type ActiveView = 'board' | 'backlog' | 'issues' | 'epics' | 'reports' | 'settings';
+export type ActiveView = 'board' | 'backlog' | 'issues' | 'epics' | 'documents' | 'reports' | 'settings';
+export type ProjectDocumentCategory =
+  | 'project_info'
+  | 'requirement'
+  | 'technical_design'
+  | 'iteration_plan'
+  | 'tech_share'
+  | 'other';
 
 export interface Member {
   id: string;
@@ -76,6 +83,32 @@ export interface Sprint {
   endDate: string | null;
   completedAt: string | null;
   createdAt: string;
+}
+
+export interface ProjectDocument {
+  id: string;
+  projectId: string;
+  title: string;
+  category: ProjectDocumentCategory;
+  content: string;
+  authorId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectDocumentInput {
+  projectId: string;
+  title: string;
+  category: ProjectDocumentCategory;
+  content: string;
+  authorId?: string | null;
+}
+
+export interface UpdateProjectDocumentInput {
+  id: string;
+  title: string;
+  category: ProjectDocumentCategory;
+  content: string;
 }
 
 export interface CreateSprintInput {
@@ -230,6 +263,7 @@ export interface WorkspaceBootstrap {
   projects: Project[];
   boardColumns: BoardColumn[];
   sprints: Sprint[];
+  documents: ProjectDocument[];
   issues: Issue[];
   recentActivities: ActivityLog[];
 }
@@ -241,6 +275,7 @@ export interface BackupBundle {
   projects: Project[];
   boardColumns: BoardColumn[];
   sprints: Sprint[];
+  documents: ProjectDocument[];
   issues: Issue[];
   comments: Comment[];
   worklogs: Worklog[];

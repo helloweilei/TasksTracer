@@ -645,7 +645,7 @@ onUnmounted(() => {
         <div
           v-if="draggingIssueId && hoverGroupId === sp.id && draggedIssue?.sprintId !== sp.id"
           :style="{ height: `${dragRowHeight}px` }"
-          class="mx-3 my-2 rounded-lg border-2 border-dashed border-blue-400/75 bg-blue-500/[0.06] dark:border-blue-500/60 dark:bg-blue-400/[0.08]"
+          class="mx-3 my-2 rounded-lg border-2 border-dashed border-blue-400/75 bg-blue-500/6 dark:border-blue-500/60 dark:bg-blue-400/8"
           aria-hidden="true"
         />
 
@@ -745,7 +745,7 @@ onUnmounted(() => {
         <div
           v-if="draggingIssueId && hoverGroupId === '__backlog__' && Boolean(draggedIssue?.sprintId)"
           :style="{ height: `${dragRowHeight}px` }"
-          class="mx-3 my-2 rounded-lg border-2 border-dashed border-blue-400/75 bg-blue-500/[0.06] dark:border-blue-500/60 dark:bg-blue-400/[0.08]"
+          class="mx-3 my-2 rounded-lg border-2 border-dashed border-blue-400/75 bg-blue-500/6 dark:border-blue-500/60 dark:bg-blue-400/8"
           aria-hidden="true"
         />
       </div>
@@ -843,7 +843,7 @@ onUnmounted(() => {
           width: `${dragRowWidth}px`,
           transform: `translate3d(${rowFloatX}px, ${rowFloatY}px, 0)`,
         }"
-        class="pointer-events-none fixed left-0 top-0 z-[120] will-change-transform"
+        class="pointer-events-none fixed left-0 top-0 z-120 will-change-transform"
       >
         <div
           :style="{

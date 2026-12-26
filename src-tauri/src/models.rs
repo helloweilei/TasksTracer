@@ -99,6 +99,38 @@ pub struct Sprint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProjectDocument {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub category: String,
+    pub content: String,
+    pub author_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProjectDocumentInput {
+    pub project_id: String,
+    pub title: String,
+    pub category: String,
+    pub content: String,
+    pub author_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProjectDocumentInput {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateSprintInput {
     pub project_id: String,
     pub name: String,
@@ -268,6 +300,8 @@ pub struct WorkspaceBootstrap {
     pub projects: Vec<Project>,
     pub board_columns: Vec<BoardColumn>,
     pub sprints: Vec<Sprint>,
+    #[serde(default)]
+    pub documents: Vec<ProjectDocument>,
     pub issues: Vec<Issue>,
     pub recent_activities: Vec<ActivityLog>,
 }
@@ -282,6 +316,8 @@ pub struct BackupBundle {
     #[serde(default)]
     pub board_columns: Vec<BoardColumn>,
     pub sprints: Vec<Sprint>,
+    #[serde(default)]
+    pub documents: Vec<ProjectDocument>,
     pub issues: Vec<Issue>,
     pub comments: Vec<Comment>,
     pub worklogs: Vec<Worklog>,

@@ -7,6 +7,7 @@ import type {
   CreateCommentInput,
   CreateIssueInput,
   CreateMemberInput,
+  CreateProjectDocumentInput,
   CreateProjectInput,
   CreateSprintInput,
   CreateWorklogInput,
@@ -14,10 +15,12 @@ import type {
   IssueDetailPayload,
   IssueStatus,
   Member,
+  ProjectDocument,
   Project,
   Sprint,
   UpdateIssueInput,
   UpdateMemberInput,
+  UpdateProjectDocumentInput,
   UpdateProjectInput,
   UpdateSprintInput,
   Worklog,
@@ -303,6 +306,7 @@ function buildWebSeedBundle(): BackupBundle {
     projects,
     boardColumns: projects.flatMap((project) => defaultBoardColumns(project.id)),
     sprints,
+    documents: [],
     issues,
     comments,
     worklogs,
@@ -316,7 +320,9 @@ function readWebDb(): BackupBundle {
     if (raw) {
       const parsed = JSON.parse(raw) as BackupBundle;
       if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
-        const normalized = normalizeProjectBoardColumns(normalizeProjectMemberships(parsed));
+        const normalized = normalizeProjectDocuments(
+          normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)),
+        );
         if (normalized !== parsed) writeWebDb(normalized);
         return normalized;
       }
@@ -331,6 +337,11 @@ function readWebDb(): BackupBundle {
 
 function writeWebDb(db: BackupBundle): void {
   localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(db));
+}
+
+function normalizeProjectDocuments(bundle: BackupBundle): BackupBundle {
+  if (Array.isArray(bundle.documents)) return bundle;
+  return { ...bundle, documents: [] };
 }
 
 function normalizeProjectMemberships(bundle: BackupBundle): BackupBundle {
@@ -384,6 +395,7 @@ export const api = {
       projects: db.projects,
       boardColumns: db.boardColumns,
       sprints: db.sprints,
+      documents: db.documents,
       issues: db.issues,
       recentActivities: [...db.activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 60),
     };
@@ -786,6 +798,64 @@ export const api = {
     writeWebDb(db);
   },
 
+  async createProjectDocument(input: CreateProjectDocumentInput): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('create_project_document_cmd', { input });
+    }
+    const db = readWebDb();
+    if (!db.projects.some((project) => project.id === input.projectId)) {
+      throw new Error('Project not found');
+    }
+    const title = input.title.trim();
+    if (!title) throw new Error('Document title cannot be empty');
+    const timestamp = nowIso();
+    const document: ProjectDocument = {
+      id: uid('doc'),
+      projectId: input.projectId,
+      title,
+      category: input.category,
+      content: input.content,
+      authorId: input.authorId || null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    db.documents.push(document);
+    writeWebDb(db);
+    return document;
+  },
+
+  async updateProjectDocument(input: UpdateProjectDocumentInput): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('update_project_document_cmd', { input });
+    }
+    const db = readWebDb();
+    const index = db.documents.findIndex((document) => document.id === input.id);
+    if (index < 0) throw new Error('Project document not found');
+    const title = input.title.trim();
+    if (!title) throw new Error('Document title cannot be empty');
+    const updated: ProjectDocument = {
+      ...db.documents[index],
+      title,
+      category: input.category,
+      content: input.content,
+      updatedAt: nowIso(),
+    };
+    db.documents[index] = updated;
+    writeWebDb(db);
+    return updated;
+  },
+
+  async deleteProjectDocument(documentId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('delete_project_document_cmd', { documentId });
+    }
+    const db = readWebDb();
+    const exists = db.documents.some((document) => document.id === documentId);
+    if (!exists) throw new Error('Project document not found');
+    db.documents = db.documents.filter((document) => document.id !== documentId);
+    writeWebDb(db);
+  },
+
   async createIssue(input: CreateIssueInput): Promise<Issue> {
     if (isTauriRuntime()) {
       return invoke<Issue>('create_issue_cmd', { input });
@@ -1101,7 +1171,11 @@ export const api = {
     if (!parsed || !Array.isArray(parsed.projects) || parsed.projects.length === 0) {
       throw new Error('Invalid backup file: no projects found');
     }
-    writeWebDb(normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)));
+    writeWebDb(
+      normalizeProjectDocuments(
+        normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)),
+      ),
+    );
     return this.bootstrapWorkspace();
   },
 };

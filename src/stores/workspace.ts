@@ -9,6 +9,7 @@ import type {
   CreateCommentInput,
   CreateIssueInput,
   CreateMemberInput,
+  CreateProjectDocumentInput,
   CreateProjectInput,
   CreateSprintInput,
   CreateWorklogInput,
@@ -18,10 +19,12 @@ import type {
   IssueStatus,
   Member,
   Project,
+  ProjectDocument,
   Sprint,
   ToastItem,
   UpdateIssueInput,
   UpdateMemberInput,
+  UpdateProjectDocumentInput,
   UpdateProjectInput,
   UpdateSprintInput,
 } from '@/types/domain';
@@ -36,6 +39,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const projects = ref<Project[]>([]);
   const boardColumns = ref<BoardColumn[]>([]);
   const sprints = ref<Sprint[]>([]);
+  const documents = ref<ProjectDocument[]>([]);
   const issues = ref<Issue[]>([]);
   const recentActivities = ref<ActivityLog[]>([]);
 
@@ -314,6 +318,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     projects: Project[];
     boardColumns: BoardColumn[];
     sprints: Sprint[];
+    documents: ProjectDocument[];
     issues: Issue[];
     recentActivities: ActivityLog[];
   }) {
@@ -321,6 +326,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     projects.value = data.projects;
     boardColumns.value = data.boardColumns;
     sprints.value = data.sprints;
+    documents.value = data.documents;
     issues.value = data.issues;
     recentActivities.value = data.recentActivities;
 
@@ -582,6 +588,47 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  async function createProjectDocument(input: CreateProjectDocumentInput): Promise<ProjectDocument | null> {
+    try {
+      const document = await api.createProjectDocument({
+        ...input,
+        authorId: input.authorId || prefs.currentUserId,
+      });
+      documents.value.unshift(document);
+      pushToast(prefs.t.documents.documentCreated);
+      return document;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return null;
+    }
+  }
+
+  async function updateProjectDocument(input: UpdateProjectDocumentInput): Promise<ProjectDocument | null> {
+    try {
+      const updated = await api.updateProjectDocument(input);
+      const index = documents.value.findIndex((document) => document.id === updated.id);
+      if (index >= 0) documents.value[index] = updated;
+      documents.value.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      pushToast(prefs.t.documents.documentSaved);
+      return updated;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return null;
+    }
+  }
+
+  async function deleteProjectDocument(documentId: string): Promise<boolean> {
+    try {
+      await api.deleteProjectDocument(documentId);
+      documents.value = documents.value.filter((document) => document.id !== documentId);
+      pushToast(prefs.t.documents.documentDeleted);
+      return true;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return false;
+    }
+  }
+
   async function createProject(input: CreateProjectInput) {
     try {
       const proj = await api.createProject(input);
@@ -736,6 +783,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     members,
     projects,
     sprints,
+    documents,
     issues,
     recentActivities,
     currentProjectId,
@@ -783,6 +831,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     createSprint,
     updateSprint,
     deleteSprint,
+    createProjectDocument,
+    updateProjectDocument,
+    deleteProjectDocument,
     createProject,
     updateProject,
     createBoardColumn,

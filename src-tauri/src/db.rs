@@ -267,6 +267,21 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
             FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
         );
 
+        CREATE TABLE IF NOT EXISTS project_documents (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            content TEXT NOT NULL DEFAULT '',
+            author_id TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_project_documents_project_updated
+            ON project_documents(project_id, updated_at DESC);
+
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL,
@@ -2431,12 +2446,150 @@ pub fn list_recent_activities(
     rows.map_err(|e| e.to_string())
 }
 
+fn validate_document_category(category: &str) -> Result<(), String> {
+    match category {
+        "project_info" | "requirement" | "technical_design" | "iteration_plan" | "tech_share"
+        | "other" => Ok(()),
+        _ => Err("Invalid project document category".into()),
+    }
+}
+
+pub fn list_project_documents(
+    conn: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<ProjectDocument>, String> {
+    let sql = if project_id.is_some() {
+        "SELECT id, project_id, title, category, content, author_id, created_at, updated_at
+         FROM project_documents WHERE project_id = ?1 ORDER BY updated_at DESC, title COLLATE NOCASE"
+    } else {
+        "SELECT id, project_id, title, category, content, author_id, created_at, updated_at
+         FROM project_documents ORDER BY updated_at DESC, title COLLATE NOCASE"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
+    let mapper = |row: &rusqlite::Row<'_>| {
+        Ok(ProjectDocument {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            title: row.get(2)?,
+            category: row.get(3)?,
+            content: row.get(4)?,
+            author_id: row.get(5)?,
+            created_at: row.get(6)?,
+            updated_at: row.get(7)?,
+        })
+    };
+    let rows = if let Some(project_id) = project_id {
+        stmt.query_map(params![project_id], mapper)
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+    } else {
+        stmt.query_map([], mapper)
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+    };
+    rows.map_err(|error| error.to_string())
+}
+
+pub fn create_project_document(
+    conn: &Connection,
+    input: CreateProjectDocumentInput,
+) -> Result<ProjectDocument, String> {
+    let title = input.title.trim().to_string();
+    if title.is_empty() {
+        return Err("Document title cannot be empty".into());
+    }
+    validate_document_category(&input.category)?;
+    let id = format!("doc-{}", Uuid::new_v4());
+    let created_at = now_iso();
+    conn.execute(
+        "INSERT INTO project_documents
+            (id, project_id, title, category, content, author_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        params![
+            id,
+            input.project_id,
+            title,
+            input.category,
+            input.content,
+            input.author_id,
+            created_at
+        ],
+    )
+    .map_err(|error| format!("Failed to create project document: {error}"))?;
+
+    Ok(ProjectDocument {
+        id,
+        project_id: input.project_id,
+        title,
+        category: input.category,
+        content: input.content,
+        author_id: input.author_id,
+        created_at: created_at.clone(),
+        updated_at: created_at,
+    })
+}
+
+pub fn update_project_document(
+    conn: &Connection,
+    input: UpdateProjectDocumentInput,
+) -> Result<ProjectDocument, String> {
+    let title = input.title.trim().to_string();
+    if title.is_empty() {
+        return Err("Document title cannot be empty".into());
+    }
+    validate_document_category(&input.category)?;
+    let updated_at = now_iso();
+    let changed = conn
+        .execute(
+            "UPDATE project_documents
+             SET title = ?1, category = ?2, content = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![title, input.category, input.content, updated_at, input.id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Project document not found".into());
+    }
+    conn.query_row(
+        "SELECT id, project_id, title, category, content, author_id, created_at, updated_at
+         FROM project_documents WHERE id = ?1",
+        params![input.id],
+        |row| {
+            Ok(ProjectDocument {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get(2)?,
+                category: row.get(3)?,
+                content: row.get(4)?,
+                author_id: row.get(5)?,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub fn delete_project_document(conn: &Connection, document_id: &str) -> Result<(), String> {
+    let changed = conn
+        .execute(
+            "DELETE FROM project_documents WHERE id = ?1",
+            params![document_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Project document not found".into());
+    }
+    Ok(())
+}
+
 pub fn get_bootstrap(conn: &Connection) -> Result<WorkspaceBootstrap, String> {
     Ok(WorkspaceBootstrap {
         members: list_members(conn)?,
         projects: list_projects(conn)?,
         board_columns: list_board_columns(conn)?,
         sprints: list_sprints(conn, None)?,
+        documents: list_project_documents(conn, None)?,
         issues: list_issues(conn, None)?,
         recent_activities: list_recent_activities(conn, None, 60)?,
     })
@@ -2447,6 +2600,7 @@ pub fn export_backup(conn: &Connection) -> Result<BackupBundle, String> {
     let projects = list_projects(conn)?;
     let board_columns = list_board_columns(conn)?;
     let sprints = list_sprints(conn, None)?;
+    let documents = list_project_documents(conn, None)?;
     let issues = list_issues(conn, None)?;
 
     let mut cmt_stmt = conn
@@ -2489,12 +2643,13 @@ pub fn export_backup(conn: &Connection) -> Result<BackupBundle, String> {
     let activities = list_recent_activities(conn, None, 1000)?;
 
     Ok(BackupBundle {
-        version: "1.1".into(),
+        version: "1.2".into(),
         exported_at: now_iso(),
         members,
         projects,
         board_columns,
         sprints,
+        documents,
         issues,
         comments,
         worklogs,
@@ -2516,6 +2671,7 @@ pub fn import_backup(
         .map(|member| member.id.clone())
         .collect();
     let board_columns = bundle.board_columns;
+    let documents = bundle.documents;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
     tx.execute_batch(
@@ -2524,6 +2680,7 @@ pub fn import_backup(
         DELETE FROM worklogs;
         DELETE FROM comments;
         DELETE FROM issues;
+        DELETE FROM project_documents;
         DELETE FROM sprints;
         DELETE FROM project_board_columns;
         DELETE FROM projects;
@@ -2566,6 +2723,25 @@ pub fn import_backup(
             )
             .map_err(|e| format!("Failed to restore project membership: {e}"))?;
         }
+    }
+
+    for document in documents {
+        tx.execute(
+            "INSERT INTO project_documents
+                (id, project_id, title, category, content, author_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                document.id,
+                document.project_id,
+                document.title,
+                document.category,
+                document.content,
+                document.author_id,
+                document.created_at,
+                document.updated_at
+            ],
+        )
+        .map_err(|error| format!("Failed to restore project document: {error}"))?;
     }
 
     for column in board_columns {
@@ -2721,6 +2897,66 @@ mod tests {
         remove_database_files(&target_path).expect("remove migrated database");
         assert!(resolve_database_path(&source_path, &config_path).is_err());
         std::fs::remove_dir_all(root).expect("remove migration test directory");
+    }
+
+    #[test]
+    fn test_project_document_crud_and_backup_roundtrip() {
+        let conn = Connection::open_in_memory().expect("in memory db");
+        init_schema_and_seed(&conn).expect("init & seed");
+
+        let created = create_project_document(
+            &conn,
+            CreateProjectDocumentInput {
+                project_id: "p-tt".into(),
+                title: "Technical design".into(),
+                category: "technical_design".into(),
+                content: "<h1>Architecture</h1>".into(),
+                author_id: Some("u-1".into()),
+            },
+        )
+        .expect("create project document");
+        assert_eq!(created.title, "Technical design");
+        assert_eq!(
+            list_project_documents(&conn, Some("p-tt")).unwrap().len(),
+            1
+        );
+
+        let updated = update_project_document(
+            &conn,
+            UpdateProjectDocumentInput {
+                id: created.id.clone(),
+                title: "System design".into(),
+                category: "requirement".into(),
+                content: "<p>Updated content</p>".into(),
+            },
+        )
+        .expect("update project document");
+        assert_eq!(updated.title, "System design");
+        assert_eq!(updated.content, "<p>Updated content</p>");
+        assert_eq!(updated.category, "requirement");
+
+        let backup = export_backup(&conn).expect("export project document");
+        assert_eq!(backup.documents.len(), 1);
+        let restored = import_backup(&conn, backup).expect("restore project document");
+        assert_eq!(restored.documents.len(), 1);
+        assert_eq!(restored.documents[0].title, "System design");
+
+        delete_project_document(&conn, &created.id).expect("delete project document");
+        assert!(list_project_documents(&conn, Some("p-tt"))
+            .unwrap()
+            .is_empty());
+        assert!(delete_project_document(&conn, &created.id).is_err());
+        assert!(create_project_document(
+            &conn,
+            CreateProjectDocumentInput {
+                project_id: "p-tt".into(),
+                title: " ".into(),
+                category: "other".into(),
+                content: String::new(),
+                author_id: None,
+            },
+        )
+        .is_err());
     }
 
     #[test]
