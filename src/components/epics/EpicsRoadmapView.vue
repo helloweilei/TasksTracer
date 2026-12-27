@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Plus, Zap, Calendar, Clock } from 'lucide-vue-next';
+import { Plus, Zap, Calendar, Clock, FileText, FilePlus2 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import IssueBadges from '@/components/common/IssueBadges.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
+import { getDocumentSummaryMeta } from '@/utils/documentMarkdown';
 import { richTextToPlainText } from '@/utils/richText';
 import type { Issue } from '@/types/domain';
 
@@ -19,9 +20,16 @@ const epicCards = computed(() => {
     const totalPoints = children.reduce((s, c) => s + (c.storyPoints || 0), 0);
     const donePoints = children.filter((c) => c.status === 'done').reduce((s, c) => s + (c.storyPoints || 0), 0);
     const loggedHours = children.reduce((s, c) => s + c.loggedHours, 0) + epic.loggedHours;
+    const epicKey = epic.key.toUpperCase();
+    const linkedDocs = ws.documents.filter(
+      (doc) =>
+        doc.projectId === epic.projectId &&
+        (doc.epicId === epic.id || getDocumentSummaryMeta(doc).mentionedKeys.includes(epicKey)),
+    );
     return {
       epic,
       children,
+      linkedDocs,
       doneCount,
       pct,
       totalPoints,
@@ -30,6 +38,20 @@ const epicCards = computed(() => {
     };
   });
 });
+
+function createDocForEpic(epic: Issue) {
+  const childLines = ws.projectIssues
+    .filter((i) => i.parentId === epic.id)
+    .map((child) => `- [${ws.isDoneStatus(child.status) ? 'x' : ' '}] #${child.key}`)
+    .join('\n');
+  ws.startLinkedProjectDocument({
+    projectId: epic.projectId,
+    category: 'technical_design',
+    title: `${epic.key} ${epic.title}`,
+    epicId: epic.id,
+    initialContent: `## 史诗背景与目标\n\n关联史诗：#${epic.key}\n\n## 核心技术方案\n\n\n## 关联交付项\n\n${childLines || `- #${epic.key}`}\n`,
+  });
+}
 
 function addChildToEpic(epic: Issue) {
   ws.openCreateIssueModal({
@@ -87,13 +109,37 @@ function addChildToEpic(epic: Issue) {
             </p>
           </div>
 
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              :title="prefs.t.documents.createLinkedDocument"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              @click="createDocForEpic(card.epic)"
+            >
+              <FilePlus2 class="w-3.5 h-3.5 text-blue-500" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+              @click="addChildToEpic(card.epic)"
+            >
+              <Plus class="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Story</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Linked Documents Chips -->
+        <div v-if="card.linkedDocs.length > 0" class="flex flex-wrap items-center gap-1.5">
           <button
+            v-for="doc in card.linkedDocs"
+            :key="doc.id"
             type="button"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-            @click="addChildToEpic(card.epic)"
+            class="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-blue-200/80 bg-blue-50/70 px-2.5 py-1 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50"
+            @click="ws.openProjectDocument(doc.id)"
           >
-            <Plus class="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Story</span>
+            <FileText class="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ doc.title }}</span>
           </button>
         </div>
 

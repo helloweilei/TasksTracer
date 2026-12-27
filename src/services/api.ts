@@ -340,8 +340,22 @@ function writeWebDb(db: BackupBundle): void {
 }
 
 function normalizeProjectDocuments(bundle: BackupBundle): BackupBundle {
-  if (Array.isArray(bundle.documents)) return bundle;
-  return { ...bundle, documents: [] };
+  if (!Array.isArray(bundle.documents)) {
+    return { ...bundle, documents: [] };
+  }
+  const needsNormalization = bundle.documents.some(
+    (doc) => doc.epicId === undefined || doc.sprintId === undefined || doc.isPinned === undefined,
+  );
+  if (!needsNormalization) return bundle;
+  return {
+    ...bundle,
+    documents: bundle.documents.map((doc) => ({
+      ...doc,
+      epicId: doc.epicId ?? null,
+      sprintId: doc.sprintId ?? null,
+      isPinned: Boolean(doc.isPinned),
+    })),
+  };
 }
 
 function normalizeProjectMemberships(bundle: BackupBundle): BackupBundle {
@@ -469,6 +483,10 @@ export const api = {
       ...issue,
       assigneeId: issue.assigneeId === memberId ? null : issue.assigneeId,
       reporterId: issue.reporterId === memberId ? null : issue.reporterId,
+    }));
+    db.documents = db.documents.map((doc) => ({
+      ...doc,
+      authorId: doc.authorId === memberId ? null : doc.authorId,
     }));
     writeWebDb(db);
   },
@@ -794,6 +812,7 @@ export const api = {
     }
     const db = readWebDb();
     db.issues = db.issues.map((i) => (i.sprintId === sprintId ? { ...i, sprintId: null } : i));
+    db.documents = db.documents.map((d) => (d.sprintId === sprintId ? { ...d, sprintId: null } : d));
     db.sprints = db.sprints.filter((s) => s.id !== sprintId);
     writeWebDb(db);
   },
@@ -816,6 +835,9 @@ export const api = {
       category: input.category,
       content: input.content,
       authorId: input.authorId || null,
+      epicId: input.epicId || null,
+      sprintId: input.sprintId || null,
+      isPinned: Boolean(input.isPinned),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -833,12 +855,28 @@ export const api = {
     if (index < 0) throw new Error('Project document not found');
     const title = input.title.trim();
     if (!title) throw new Error('Document title cannot be empty');
+    const current = db.documents[index];
+    const patchOpt = (oldVal: string | null, next?: string) =>
+      next === undefined ? oldVal : next.trim() === '' ? null : next;
+    const nextEpicId = patchOpt(current.epicId, input.epicId);
+    const nextSprintId = patchOpt(current.sprintId, input.sprintId);
+    const nextIsPinned = input.isPinned ?? current.isPinned;
+    const onlyPinToggled =
+      title === current.title &&
+      input.category === current.category &&
+      input.content === current.content &&
+      nextEpicId === current.epicId &&
+      nextSprintId === current.sprintId &&
+      nextIsPinned !== current.isPinned;
     const updated: ProjectDocument = {
-      ...db.documents[index],
+      ...current,
       title,
       category: input.category,
       content: input.content,
-      updatedAt: nowIso(),
+      epicId: nextEpicId,
+      sprintId: nextSprintId,
+      isPinned: nextIsPinned,
+      updatedAt: onlyPinToggled ? current.updatedAt : nowIso(),
     };
     db.documents[index] = updated;
     writeWebDb(db);

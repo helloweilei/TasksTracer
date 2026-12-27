@@ -274,6 +274,9 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
             category TEXT NOT NULL,
             content TEXT NOT NULL DEFAULT '',
             author_id TEXT,
+            epic_id TEXT,
+            sprint_id TEXT,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -358,6 +361,7 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
 
     ensure_board_column_color_column(conn)?;
     ensure_board_column_visibility_column(conn)?;
+    ensure_project_document_columns(conn)?;
 
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
@@ -415,6 +419,33 @@ fn ensure_board_column_visibility_column(conn: &Connection) -> Result<(), String
             [],
         )
         .map_err(|e| format!("Failed to add board column visibility: {e}"))?;
+    }
+    Ok(())
+}
+
+fn ensure_project_document_columns(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(project_documents)")
+        .map_err(|e| e.to_string())?;
+    let column_names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    if !column_names.iter().any(|name| name == "epic_id") {
+        conn.execute("ALTER TABLE project_documents ADD COLUMN epic_id TEXT", [])
+            .map_err(|e| format!("Failed to add project_documents.epic_id: {e}"))?;
+    }
+    if !column_names.iter().any(|name| name == "sprint_id") {
+        conn.execute("ALTER TABLE project_documents ADD COLUMN sprint_id TEXT", [])
+            .map_err(|e| format!("Failed to add project_documents.sprint_id: {e}"))?;
+    }
+    if !column_names.iter().any(|name| name == "is_pinned") {
+        conn.execute(
+            "ALTER TABLE project_documents ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+            [],
+        )
+        .map_err(|e| format!("Failed to add project_documents.is_pinned: {e}"))?;
     }
     Ok(())
 }
@@ -1131,6 +1162,11 @@ pub fn delete_member(conn: &Connection, member_id: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     tx.execute(
+        "UPDATE project_documents SET author_id = NULL WHERE author_id = ?1",
+        params![member_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
         "UPDATE issues
          SET assignee_id = CASE WHEN assignee_id = ?1 THEN NULL ELSE assignee_id END,
              reporter_id = CASE WHEN reporter_id = ?1 THEN NULL ELSE reporter_id END,
@@ -1805,6 +1841,11 @@ pub fn delete_sprint(conn: &Connection, sprint_id: &str) -> Result<(), String> {
         params![sprint_id],
     )
     .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE project_documents SET sprint_id = NULL WHERE sprint_id = ?1",
+        params![sprint_id],
+    )
+    .map_err(|e| e.to_string())?;
     tx.execute("DELETE FROM sprints WHERE id = ?1", params![sprint_id])
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -2459,14 +2500,15 @@ pub fn list_project_documents(
     project_id: Option<&str>,
 ) -> Result<Vec<ProjectDocument>, String> {
     let sql = if project_id.is_some() {
-        "SELECT id, project_id, title, category, content, author_id, created_at, updated_at
-         FROM project_documents WHERE project_id = ?1 ORDER BY updated_at DESC, title COLLATE NOCASE"
+        "SELECT id, project_id, title, category, content, author_id, epic_id, sprint_id, is_pinned, created_at, updated_at
+         FROM project_documents WHERE project_id = ?1 ORDER BY is_pinned DESC, updated_at DESC, title COLLATE NOCASE"
     } else {
-        "SELECT id, project_id, title, category, content, author_id, created_at, updated_at
-         FROM project_documents ORDER BY updated_at DESC, title COLLATE NOCASE"
+        "SELECT id, project_id, title, category, content, author_id, epic_id, sprint_id, is_pinned, created_at, updated_at
+         FROM project_documents ORDER BY is_pinned DESC, updated_at DESC, title COLLATE NOCASE"
     };
     let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
     let mapper = |row: &rusqlite::Row<'_>| {
+        let is_pinned_int: i64 = row.get(8)?;
         Ok(ProjectDocument {
             id: row.get(0)?,
             project_id: row.get(1)?,
@@ -2474,8 +2516,11 @@ pub fn list_project_documents(
             category: row.get(3)?,
             content: row.get(4)?,
             author_id: row.get(5)?,
-            created_at: row.get(6)?,
-            updated_at: row.get(7)?,
+            epic_id: row.get(6)?,
+            sprint_id: row.get(7)?,
+            is_pinned: is_pinned_int != 0,
+            created_at: row.get(9)?,
+            updated_at: row.get(10)?,
         })
     };
     let rows = if let Some(project_id) = project_id {
@@ -2501,10 +2546,13 @@ pub fn create_project_document(
     validate_document_category(&input.category)?;
     let id = format!("doc-{}", Uuid::new_v4());
     let created_at = now_iso();
+    let epic_id = opt_str_patch(None, &input.epic_id);
+    let sprint_id = opt_str_patch(None, &input.sprint_id);
+    let is_pinned = input.is_pinned.unwrap_or(false);
     conn.execute(
         "INSERT INTO project_documents
-            (id, project_id, title, category, content, author_id, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            (id, project_id, title, category, content, author_id, epic_id, sprint_id, is_pinned, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
         params![
             id,
             input.project_id,
@@ -2512,6 +2560,9 @@ pub fn create_project_document(
             input.category,
             input.content,
             input.author_id,
+            epic_id,
+            sprint_id,
+            if is_pinned { 1 } else { 0 },
             created_at
         ],
     )
@@ -2524,6 +2575,9 @@ pub fn create_project_document(
         category: input.category,
         content: input.content,
         author_id: input.author_id,
+        epic_id,
+        sprint_id,
+        is_pinned,
         created_at: created_at.clone(),
         updated_at: created_at,
     })
@@ -2538,36 +2592,77 @@ pub fn update_project_document(
         return Err("Document title cannot be empty".into());
     }
     validate_document_category(&input.category)?;
-    let updated_at = now_iso();
-    let changed = conn
-        .execute(
-            "UPDATE project_documents
-             SET title = ?1, category = ?2, content = ?3, updated_at = ?4
-             WHERE id = ?5",
-            params![title, input.category, input.content, updated_at, input.id],
+    let current = conn
+        .query_row(
+            "SELECT id, project_id, title, category, content, author_id, epic_id, sprint_id, is_pinned, created_at, updated_at
+             FROM project_documents WHERE id = ?1",
+            params![input.id],
+            |row| {
+                let is_pinned_int: i64 = row.get(8)?;
+                Ok(ProjectDocument {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    title: row.get(2)?,
+                    category: row.get(3)?,
+                    content: row.get(4)?,
+                    author_id: row.get(5)?,
+                    epic_id: row.get(6)?,
+                    sprint_id: row.get(7)?,
+                    is_pinned: is_pinned_int != 0,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                })
+            },
         )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Project document not found".into());
-    }
-    conn.query_row(
-        "SELECT id, project_id, title, category, content, author_id, created_at, updated_at
-         FROM project_documents WHERE id = ?1",
-        params![input.id],
-        |row| {
-            Ok(ProjectDocument {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                title: row.get(2)?,
-                category: row.get(3)?,
-                content: row.get(4)?,
-                author_id: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
-            })
-        },
+        .optional()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "Project document not found".to_string())?;
+
+    let next_epic_id = opt_str_patch(current.epic_id.clone(), &input.epic_id);
+    let next_sprint_id = opt_str_patch(current.sprint_id.clone(), &input.sprint_id);
+    let next_is_pinned = input.is_pinned.unwrap_or(current.is_pinned);
+    let only_pin_toggled = title == current.title
+        && input.category == current.category
+        && input.content == current.content
+        && next_epic_id == current.epic_id
+        && next_sprint_id == current.sprint_id
+        && next_is_pinned != current.is_pinned;
+    let updated_at = if only_pin_toggled {
+        current.updated_at.clone()
+    } else {
+        now_iso()
+    };
+
+    conn.execute(
+        "UPDATE project_documents
+         SET title = ?1, category = ?2, content = ?3, epic_id = ?4, sprint_id = ?5, is_pinned = ?6, updated_at = ?7
+         WHERE id = ?8",
+        params![
+            title,
+            input.category,
+            input.content,
+            next_epic_id,
+            next_sprint_id,
+            if next_is_pinned { 1 } else { 0 },
+            updated_at,
+            input.id
+        ],
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+
+    Ok(ProjectDocument {
+        id: current.id,
+        project_id: current.project_id,
+        title,
+        category: input.category,
+        content: input.content,
+        author_id: current.author_id,
+        epic_id: next_epic_id,
+        sprint_id: next_sprint_id,
+        is_pinned: next_is_pinned,
+        created_at: current.created_at,
+        updated_at,
+    })
 }
 
 pub fn delete_project_document(conn: &Connection, document_id: &str) -> Result<(), String> {
@@ -2728,8 +2823,8 @@ pub fn import_backup(
     for document in documents {
         tx.execute(
             "INSERT INTO project_documents
-                (id, project_id, title, category, content, author_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (id, project_id, title, category, content, author_id, epic_id, sprint_id, is_pinned, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 document.id,
                 document.project_id,
@@ -2737,6 +2832,9 @@ pub fn import_backup(
                 document.category,
                 document.content,
                 document.author_id,
+                document.epic_id,
+                document.sprint_id,
+                if document.is_pinned { 1 } else { 0 },
                 document.created_at,
                 document.updated_at
             ],
@@ -2912,10 +3010,16 @@ mod tests {
                 category: "technical_design".into(),
                 content: "<h1>Architecture</h1>".into(),
                 author_id: Some("u-1".into()),
+                epic_id: Some("iss-1".into()),
+                sprint_id: Some("sp-2".into()),
+                is_pinned: Some(true),
             },
         )
         .expect("create project document");
         assert_eq!(created.title, "Technical design");
+        assert_eq!(created.epic_id.as_deref(), Some("iss-1"));
+        assert_eq!(created.sprint_id.as_deref(), Some("sp-2"));
+        assert!(created.is_pinned);
         assert_eq!(
             list_project_documents(&conn, Some("p-tt")).unwrap().len(),
             1
@@ -2928,18 +3032,25 @@ mod tests {
                 title: "System design".into(),
                 category: "requirement".into(),
                 content: "<p>Updated content</p>".into(),
+                epic_id: Some(String::new()),
+                sprint_id: None,
+                is_pinned: Some(false),
             },
         )
         .expect("update project document");
         assert_eq!(updated.title, "System design");
         assert_eq!(updated.content, "<p>Updated content</p>");
         assert_eq!(updated.category, "requirement");
+        assert_eq!(updated.epic_id, None);
+        assert_eq!(updated.sprint_id.as_deref(), Some("sp-2"));
+        assert!(!updated.is_pinned);
 
         let backup = export_backup(&conn).expect("export project document");
         assert_eq!(backup.documents.len(), 1);
         let restored = import_backup(&conn, backup).expect("restore project document");
         assert_eq!(restored.documents.len(), 1);
         assert_eq!(restored.documents[0].title, "System design");
+        assert_eq!(restored.documents[0].sprint_id.as_deref(), Some("sp-2"));
 
         delete_project_document(&conn, &created.id).expect("delete project document");
         assert!(list_project_documents(&conn, Some("p-tt"))
@@ -2954,6 +3065,9 @@ mod tests {
                 category: "other".into(),
                 content: String::new(),
                 author_id: None,
+                epic_id: None,
+                sprint_id: None,
+                is_pinned: None,
             },
         )
         .is_err());

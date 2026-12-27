@@ -35,8 +35,10 @@ function onGlobalKeydown(e: KeyboardEvent) {
     else if (ws.selectedIssueId) ws.closeIssueDetail();
     return;
   }
-  const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-  const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+  const target = e.target as HTMLElement | null;
+  const tag = target?.tagName?.toLowerCase();
+  const isTyping =
+    tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable);
   if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') {
     e.preventDefault();
     ws.openCreateIssueModal({

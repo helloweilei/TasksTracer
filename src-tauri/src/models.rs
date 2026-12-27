@@ -106,6 +106,12 @@ pub struct ProjectDocument {
     pub category: String,
     pub content: String,
     pub author_id: Option<String>,
+    #[serde(default)]
+    pub epic_id: Option<String>,
+    #[serde(default)]
+    pub sprint_id: Option<String>,
+    #[serde(default)]
+    pub is_pinned: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -118,6 +124,12 @@ pub struct CreateProjectDocumentInput {
     pub category: String,
     pub content: String,
     pub author_id: Option<String>,
+    #[serde(default)]
+    pub epic_id: Option<String>,
+    #[serde(default)]
+    pub sprint_id: Option<String>,
+    #[serde(default)]
+    pub is_pinned: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +139,12 @@ pub struct UpdateProjectDocumentInput {
     pub title: String,
     pub category: String,
     pub content: String,
+    #[serde(default)]
+    pub epic_id: Option<String>,
+    #[serde(default)]
+    pub sprint_id: Option<String>,
+    #[serde(default)]
+    pub is_pinned: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

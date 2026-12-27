@@ -18,6 +18,7 @@ import type {
   IssueDetailPayload,
   IssueStatus,
   Member,
+  PendingDocumentDraft,
   Project,
   ProjectDocument,
   Sprint,
@@ -51,6 +52,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const selectedIssueId = ref<string | null>(null);
   const issueDetail = ref<IssueDetailPayload | null>(null);
   const detailLoading = ref<boolean>(false);
+  const targetDocumentId = ref<string | null>(null);
+  const pendingDocumentDraft = ref<PendingDocumentDraft | null>(null);
 
   const showCreateIssueModal = ref<boolean>(false);
   const createIssueDefaults = ref<Partial<CreateIssueInput>>({});
@@ -582,10 +585,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       await api.deleteSprint(sprintId);
       sprints.value = sprints.value.filter((s) => s.id !== sprintId);
       issues.value = issues.value.map((i) => (i.sprintId === sprintId ? { ...i, sprintId: null } : i));
+      documents.value = documents.value.map((d) => (d.sprintId === sprintId ? { ...d, sprintId: null } : d));
       pushToast('Sprint removed');
     } catch (err) {
       pushToast(String(err), 'error');
     }
+  }
+
+  function sortDocumentsInPlace() {
+    documents.value.sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
   }
 
   async function createProjectDocument(input: CreateProjectDocumentInput): Promise<ProjectDocument | null> {
@@ -595,6 +606,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         authorId: input.authorId || prefs.currentUserId,
       });
       documents.value.unshift(document);
+      sortDocumentsInPlace();
       pushToast(prefs.t.documents.documentCreated);
       return document;
     } catch (err) {
@@ -603,18 +615,63 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function updateProjectDocument(input: UpdateProjectDocumentInput): Promise<ProjectDocument | null> {
+  async function updateProjectDocument(
+    input: UpdateProjectDocumentInput,
+    options?: { silent?: boolean },
+  ): Promise<ProjectDocument | null> {
     try {
       const updated = await api.updateProjectDocument(input);
       const index = documents.value.findIndex((document) => document.id === updated.id);
       if (index >= 0) documents.value[index] = updated;
-      documents.value.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      pushToast(prefs.t.documents.documentSaved);
+      sortDocumentsInPlace();
+      if (!options?.silent) pushToast(prefs.t.documents.documentSaved);
       return updated;
     } catch (err) {
       pushToast(String(err), 'error');
       return null;
     }
+  }
+
+  async function togglePinProjectDocument(documentId: string): Promise<ProjectDocument | null> {
+    const doc = documents.value.find((item) => item.id === documentId);
+    if (!doc) return null;
+    return updateProjectDocument(
+      {
+        id: doc.id,
+        title: doc.title,
+        category: doc.category,
+        content: doc.content,
+        isPinned: !doc.isPinned,
+      },
+      { silent: true },
+    );
+  }
+
+  function openProjectDocument(documentId: string) {
+    const doc = documents.value.find((item) => item.id === documentId);
+    if (!doc) return;
+    if (doc.projectId !== currentProjectId.value) {
+      currentProjectId.value = doc.projectId;
+      localStorage.setItem('taskstracer.currentProjectId', doc.projectId);
+    }
+    closeIssueDetail();
+    showCommandPalette.value = false;
+    pendingDocumentDraft.value = null;
+    targetDocumentId.value = doc.id;
+    activeView.value = 'documents';
+  }
+
+  function startLinkedProjectDocument(draft: PendingDocumentDraft = {}) {
+    const projectId = draft.projectId || currentProject.value?.id;
+    if (projectId && projectId !== currentProjectId.value) {
+      currentProjectId.value = projectId;
+      localStorage.setItem('taskstracer.currentProjectId', projectId);
+    }
+    closeIssueDetail();
+    showCommandPalette.value = false;
+    targetDocumentId.value = null;
+    pendingDocumentDraft.value = { ...draft, projectId };
+    activeView.value = 'documents';
   }
 
   async function deleteProjectDocument(documentId: string): Promise<boolean> {
@@ -751,6 +808,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         assigneeId: issue.assigneeId === memberId ? null : issue.assigneeId,
         reporterId: issue.reporterId === memberId ? null : issue.reporterId,
       }));
+      documents.value = documents.value.map((doc) => ({
+        ...doc,
+        authorId: doc.authorId === memberId ? null : doc.authorId,
+      }));
       if (prefs.currentUserId === memberId) {
         prefs.currentUserId = members.value[0]?.id || '';
       }
@@ -807,6 +868,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     selectedIssueId,
     issueDetail,
     detailLoading,
+    targetDocumentId,
+    pendingDocumentDraft,
     showCreateIssueModal,
     createIssueDefaults,
     showCreateProjectModal,
@@ -833,6 +896,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     deleteSprint,
     createProjectDocument,
     updateProjectDocument,
+    togglePinProjectDocument,
+    openProjectDocument,
+    startLinkedProjectDocument,
     deleteProjectDocument,
     createProject,
     updateProject,

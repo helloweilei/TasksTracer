@@ -16,10 +16,17 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { PRESET_EMOJIS } from './costants';
 
+export interface MarkdownIssueCompletionItem {
+  key: string;
+  title: string;
+  statusLabel: string;
+}
+
 const props = defineProps<{
   modelValue: string;
   label: string;
   placeholder: string;
+  issues?: MarkdownIssueCompletionItem[];
 }>();
 
 const emit = defineEmits<{
@@ -52,7 +59,26 @@ function insertText(before: string, after = '', emptySelectionText = '') {
   if (!view) return;
 
   const { from, to } = view.state.selection.main;
-  const selectedText = view.state.sliceDoc(from, to) || emptySelectionText;
+  const rawSelected = view.state.sliceDoc(from, to);
+
+  // Toggle off if already wrapped with identical markers
+  if (
+    before &&
+    after &&
+    from >= before.length &&
+    view.state.sliceDoc(from - before.length, from) === before &&
+    view.state.sliceDoc(to, to + after.length) === after
+  ) {
+    view.dispatch({
+      changes: { from: from - before.length, to: to + after.length, insert: rawSelected },
+      selection: { anchor: from - before.length, head: to - before.length },
+      userEvent: 'input',
+    });
+    view.focus();
+    return;
+  }
+
+  const selectedText = rawSelected || emptySelectionText;
   const insertedText = `${before}${selectedText}${after}`;
   const selectionFrom = from + before.length;
   view.dispatch({
@@ -73,16 +99,47 @@ function prefixLines(prefix: string) {
   const lastLine = document.lineAt(lastPosition);
   const selectedText = document.sliceString(firstLine.from, lastLine.to);
   const lines = selectedText.split('\n');
-  const insertedText = lines.map((line) => `${prefix}${line}`).join('\n');
-  const selectionFrom = from + prefix.length;
-  const selectionTo = to + prefix.length * lines.length;
+
+  const isHeadingPrefix = /^#{1,6}\s$/.test(prefix);
+  const allHaveSamePrefix = lines.every((line) => line.startsWith(prefix));
+
+  const transformedLines = lines.map((line) => {
+    if (allHaveSamePrefix) {
+      return line.slice(prefix.length);
+    }
+    if (isHeadingPrefix) {
+      return `${prefix}${line.replace(/^#{1,6}\s+/, '')}`;
+    }
+    return `${prefix}${line}`;
+  });
+  const insertedText = transformedLines.join('\n');
 
   view.dispatch({
     changes: { from: firstLine.from, to: lastLine.to, insert: insertedText },
-    selection: { anchor: selectionFrom, head: selectionTo },
+    selection: { anchor: firstLine.from + insertedText.length },
     userEvent: 'input',
   });
   view.focus();
+}
+
+function buildIssueCompletions(query: string): Completion[] {
+  const q = query.trim().toLowerCase();
+  const list = props.issues || [];
+  if (list.length === 0) return [];
+  return list
+    .filter(
+      (item) =>
+        !q ||
+        item.key.toLowerCase().includes(q) ||
+        item.title.toLowerCase().includes(q),
+    )
+    .slice(0, 10)
+    .map((item) => ({
+      label: `#${item.key}`,
+      detail: `${item.title.slice(0, 30)}${item.title.length > 30 ? '…' : ''} · ${item.statusLabel}`,
+      apply: `#${item.key}`,
+      type: 'variable',
+    }));
 }
 
 function markdownCompletions(context: CompletionContext) {
@@ -105,7 +162,29 @@ function markdownCompletions(context: CompletionContext) {
   }
 
   const line = context.state.doc.lineAt(context.pos);
-  const linePrefix = context.state.sliceDoc(line.from, context.pos).trimEnd();
+  const textBeforePos = context.state.sliceDoc(line.from, context.pos);
+
+  // Mid-line or typed #Issue reference (e.g. "参考 #", "#TT-5", "#看板")
+  const issueMatch = textBeforePos.match(/(^|[\s([{>])#([^\s#`[\]()]*)$/);
+  if (issueMatch) {
+    const leading = issueMatch[1] || '';
+    const issueQuery = issueMatch[2] || '';
+    const hashFrom = line.from + (issueMatch.index ?? 0) + leading.length;
+    const isAtLineStart = /^\s*$/.test(textBeforePos.slice(0, hashFrom - line.from));
+
+    if (!isAtLineStart || issueQuery.length > 0) {
+      const issueOptions = buildIssueCompletions(issueQuery);
+      if (issueOptions.length > 0) {
+        return {
+          from: hashFrom,
+          options: issueOptions,
+          filter: false,
+        };
+      }
+    }
+  }
+
+  const linePrefix = textBeforePos.trimEnd();
   const syntaxTrigger = linePrefix.match(/(#{1,6}|[-*+]|>|`|\*{1,2}|~~|!\[|\[)$/);
   if (syntaxTrigger && /^\s*$/.test(linePrefix.slice(0, -syntaxTrigger[1].length))) {
     const trigger = syntaxTrigger[1];
@@ -114,8 +193,12 @@ function markdownCompletions(context: CompletionContext) {
         { label: 'Heading 1', detail: '# ', apply: '# ', type: 'keyword' },
         { label: 'Heading 2', detail: '## ', apply: '## ', type: 'keyword' },
         { label: 'Heading 3', detail: '### ', apply: '### ', type: 'keyword' },
+        ...buildIssueCompletions('').slice(0, 5),
       ],
-      '-': [{ label: 'Bulleted list', detail: '- ', apply: '- ', type: 'keyword' }],
+      '-': [
+        { label: 'Bulleted list', detail: '- ', apply: '- ', type: 'keyword' },
+        { label: 'Task list', detail: '- [ ] ', apply: '- [ ] ', type: 'keyword' },
+      ],
       '*': [
         { label: 'Bulleted list', detail: '* ', apply: '* ', type: 'keyword' },
         { label: 'Bold text', detail: '**text**', apply: '**bold text**', type: 'text' },
@@ -123,7 +206,10 @@ function markdownCompletions(context: CompletionContext) {
       ],
       '+': [{ label: 'Bulleted list', detail: '+ ', apply: '+ ', type: 'keyword' }],
       '>': [{ label: 'Block quote', detail: '> ', apply: '> ', type: 'keyword' }],
-      '`': [{ label: 'Inline code', detail: '`code`', apply: '``', type: 'text' }],
+      '`': [
+        { label: 'Inline code', detail: '`code`', apply: '``', type: 'text' },
+        { label: 'Code block', detail: '```', apply: '```\n\n```', type: 'keyword' },
+      ],
       '~': [{ label: 'Strikethrough', detail: '~~text~~', apply: '~~~~', type: 'text' }],
       '[': [{ label: 'Link', detail: '[text](url)', apply: '[](https://)', type: 'text' }],
       '![': [{ label: 'Image', detail: '![alt](url)', apply: '![]()', type: 'text' }],
@@ -142,11 +228,14 @@ function markdownCompletions(context: CompletionContext) {
     return {
       from: context.pos,
       options: [
-        { label: 'Heading 1', detail: '# ', apply: '# ', type: 'keyword' },
+        { label: 'Heading 2', detail: '## ', apply: '## ', type: 'keyword' },
+        { label: 'Task list', detail: '- [ ] ', apply: '- [ ] ', type: 'keyword' },
+        { label: 'Code block', detail: '```', apply: '```\n\n```', type: 'keyword' },
         { label: 'Bold text', detail: '**text**', apply: '****', type: 'text' },
-        { label: 'Bulleted list', detail: '- ', apply: '- ', type: 'keyword' },
         { label: 'Link', detail: '[text](url)', apply: '[](https://)', type: 'text' },
+        ...buildIssueCompletions('').slice(0, 6),
       ],
+      filter: false,
     };
   }
 
@@ -158,10 +247,10 @@ const editorTheme = EditorView.theme({
     minHeight: '55vh',
     backgroundColor: 'transparent',
     color: 'inherit',
-    fontSize: '16px',
+    fontSize: '15px',
   },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'inherit', lineHeight: '2' },
+  '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.85' },
   '.cm-content': { minHeight: '55vh', padding: '0', caretColor: '#2563eb' },
   '.cm-line': { padding: '0' },
   '.cm-gutters': { display: 'none' },
@@ -202,6 +291,7 @@ onMounted(() => {
         keymap.of([
           { key: 'Mod-b', run: () => { insertText('**', '**', 'bold text'); return true; } },
           { key: 'Mod-i', run: () => { insertText('*', '*', 'italic text'); return true; } },
+          { key: 'Mod-k', run: () => { insertText('[', '](https://)', 'link'); return true; } },
           { key: 'Mod-s', run: () => { emit('save'); return true; } },
           { key: 'Ctrl-Space', run: startCompletion },
           { key: 'Cmd-Space', run: startCompletion },

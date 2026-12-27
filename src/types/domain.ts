@@ -92,6 +92,9 @@ export interface ProjectDocument {
   category: ProjectDocumentCategory;
   content: string;
   authorId: string | null;
+  epicId: string | null;
+  sprintId: string | null;
+  isPinned: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -102,6 +105,9 @@ export interface CreateProjectDocumentInput {
   category: ProjectDocumentCategory;
   content: string;
   authorId?: string | null;
+  epicId?: string | null;
+  sprintId?: string | null;
+  isPinned?: boolean;
 }
 
 export interface UpdateProjectDocumentInput {
@@ -109,6 +115,20 @@ export interface UpdateProjectDocumentInput {
   title: string;
   category: ProjectDocumentCategory;
   content: string;
+  /** Pass "" to clear to null */
+  epicId?: string;
+  /** Pass "" to clear to null */
+  sprintId?: string;
+  isPinned?: boolean;
+}
+
+export interface PendingDocumentDraft {
+  projectId?: string;
+  category?: ProjectDocumentCategory;
+  title?: string;
+  epicId?: string | null;
+  sprintId?: string | null;
+  initialContent?: string;
 }
 
 export interface CreateSprintInput {

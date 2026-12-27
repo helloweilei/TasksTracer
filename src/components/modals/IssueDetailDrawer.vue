@@ -12,12 +12,15 @@ import {
   Timer,
   Send,
   CornerLeftUp,
+  FileText,
+  FilePlus2,
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import IssueBadges from '@/components/common/IssueBadges.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
+import { getDocumentSummaryMeta } from '@/utils/documentMarkdown';
 import type { IssueDetailPayload, IssuePriority, IssueStatus, IssueType } from '@/types/domain';
 
 const prefs = usePreferencesStore();
@@ -135,6 +138,32 @@ const parentIssue = computed(() => {
   if (!pid) return null;
   return ws.projectIssues.find((i) => i.id === pid) || null;
 });
+
+const linkedDocuments = computed(() => {
+  const cur = issue.value;
+  if (!cur) return [];
+  const targetKey = cur.key.toUpperCase();
+  return ws.documents.filter((doc) => {
+    if (doc.projectId !== cur.projectId) return false;
+    if (doc.epicId === cur.id) return true;
+    const meta = getDocumentSummaryMeta(doc);
+    return meta.mentionedKeys.includes(targetKey);
+  });
+});
+
+function createDocumentFromIssue() {
+  const cur = issue.value;
+  if (!cur) return;
+  const isEpic = cur.issueType === 'epic';
+  ws.startLinkedProjectDocument({
+    projectId: cur.projectId,
+    category: isEpic ? 'requirement' : 'technical_design',
+    title: `${cur.key} ${cur.title}`,
+    epicId: isEpic ? cur.id : cur.parentId,
+    sprintId: cur.sprintId,
+    initialContent: `# ${cur.title}\n\n> #${cur.key}\n\n## 1. 背景与目标\n\n\n## 2. 方案与结论\n\n`,
+  });
+}
 
 watch(
   issue,
@@ -534,6 +563,50 @@ function formatActionLabel(action: string): string {
                 class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#11162A] text-xs"
               />
             </form>
+          </div>
+
+          <!-- Linked Project Documents Section -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {{ prefs.t.documents.linkedDocuments }}
+                <span v-if="linkedDocuments.length > 0" class="ml-1 text-slate-700 dark:text-slate-200">
+                  ({{ linkedDocuments.length }})
+                </span>
+              </label>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-blue-600 transition-colors hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-slate-800"
+                @click="createDocumentFromIssue"
+              >
+                <FilePlus2 class="h-3 w-3" aria-hidden="true" />
+                <span>{{ prefs.t.documents.createLinkedDocument }}</span>
+              </button>
+            </div>
+
+            <div
+              v-if="linkedDocuments.length > 0"
+              class="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                v-for="doc in linkedDocuments"
+                :key="doc.id"
+                type="button"
+                class="flex w-full items-center justify-between gap-2 bg-white px-3 py-2 text-left text-xs transition-colors hover:bg-slate-50 dark:bg-[#11162A] dark:hover:bg-slate-800/60"
+                @click="ws.openProjectDocument(doc.id)"
+              >
+                <span class="flex min-w-0 items-center gap-2">
+                  <FileText class="h-3.5 w-3.5 shrink-0 text-blue-500" aria-hidden="true" />
+                  <span class="truncate font-medium text-slate-800 dark:text-slate-100">{{ doc.title }}</span>
+                </span>
+                <span class="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {{ prefs.t.documents.categories[doc.category] }}
+                </span>
+              </button>
+            </div>
+            <p v-else class="text-[11px] text-slate-400 dark:text-slate-500">
+              {{ prefs.t.documents.noLinkedDocuments }}
+            </p>
           </div>
 
           <!-- Comments / Worklogs / Audit History Tabs -->

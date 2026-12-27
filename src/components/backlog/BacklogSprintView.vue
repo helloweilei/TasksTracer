@@ -10,6 +10,8 @@ import {
   Calendar,
   Pencil,
   GripVertical,
+  FileText,
+  FilePlus2,
   X,
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
@@ -85,6 +87,32 @@ const nonEpicNonSubIssues = computed(() =>
 
 function issuesForSprint(sprintId: string): Issue[] {
   return nonEpicNonSubIssues.value.filter((i) => i.sprintId === sprintId);
+}
+
+function documentsForSprint(sprintId: string) {
+  return ws.documents.filter((doc) => doc.projectId === ws.currentProjectId && doc.sprintId === sprintId);
+}
+
+function openOrCreateSprintDoc(sp: Sprint) {
+  const existing = documentsForSprint(sp.id);
+  if (existing.length > 0) {
+    ws.openProjectDocument(existing[0].id);
+    return;
+  }
+  const sprintIssues = issuesForSprint(sp.id);
+  const checklist = sprintIssues
+    .map((iss) => `- [${ws.isDoneStatus(iss.status) ? 'x' : ' '}] #${iss.key}`)
+    .join('\n');
+  ws.startLinkedProjectDocument({
+    projectId: sp.projectId,
+    category: 'iteration_plan',
+    title: `${sp.name} — ${prefs.t.documents.categories.iteration_plan}`,
+    sprintId: sp.id,
+    initialContent:
+      `## 迭代目标\n\n${sp.goal || '补充本轮迭代核心交付目标…'}\n\n` +
+      `## 排期与范围 (${sp.startDate || '?'} → ${sp.endDate || '?'})\n\n` +
+      `${checklist || '- [ ] 待规划任务'}\n\n## 迭代回顾与风险记录\n\n`,
+  });
 }
 
 const backlogIssues = computed(() => nonEpicNonSubIssues.value.filter((i) => !i.sprintId));
@@ -535,6 +563,32 @@ onUnmounted(() => {
         </div>
 
         <div class="flex items-center gap-2">
+          <button
+            type="button"
+            :title="
+              documentsForSprint(sp.id).length > 0
+                ? documentsForSprint(sp.id)[0].title
+                : prefs.t.documents.createLinkedDocument
+            "
+            :class="[
+              'inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition-colors',
+              documentsForSprint(sp.id).length > 0
+                ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800',
+            ]"
+            @click="openOrCreateSprintDoc(sp)"
+          >
+            <FileText v-if="documentsForSprint(sp.id).length > 0" class="w-3.5 h-3.5" aria-hidden="true" />
+            <FilePlus2 v-else class="w-3.5 h-3.5" aria-hidden="true" />
+            <span class="hidden sm:inline">
+              {{
+                documentsForSprint(sp.id).length > 0
+                  ? `${documentsForSprint(sp.id).length} ${prefs.t.documents.docsCountUnit}`
+                  : prefs.t.documents.sprintPlanDoc
+              }}
+            </span>
+          </button>
+
           <span
             class="px-2 py-1 rounded-md text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
           >

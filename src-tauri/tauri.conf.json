@@ -13,8 +13,8 @@
     "windows": [
       {
         "title": "TasksTracer",
-        "width": 1380,
-        "height": 860,
+        "width": 1200,
+        "height": 720,
         "minWidth": 960,
         "minHeight": 640,
         "resizable": true,
