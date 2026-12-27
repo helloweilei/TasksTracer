@@ -14,6 +14,7 @@ import {
   CornerLeftUp,
   FileText,
   FilePlus2,
+  Archive,
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -56,6 +57,35 @@ const subtasks = computed(() => displayedIssueDetail.value?.subtasks || []);
 const comments = computed(() => displayedIssueDetail.value?.comments || []);
 const worklogs = computed(() => displayedIssueDetail.value?.worklogs || []);
 const activities = computed(() => displayedIssueDetail.value?.activities || []);
+const isArchived = computed(() => Boolean(issue.value?.archivedAt));
+const confirmingArchive = ref(false);
+const isArchiving = ref(false);
+
+watch(
+  () => ws.selectedIssueId,
+  () => {
+    confirmingArchive.value = false;
+    showLogWorkForm.value = false;
+  },
+);
+
+watch(isArchived, (archived) => {
+  if (archived) {
+    confirmingArchive.value = false;
+    showLogWorkForm.value = false;
+  }
+});
+
+async function handleArchive() {
+  if (!issue.value || isArchived.value || isArchiving.value) return;
+  isArchiving.value = true;
+  try {
+    const updated = await ws.archiveIssue(issue.value.id);
+    if (updated) confirmingArchive.value = false;
+  } finally {
+    isArchiving.value = false;
+  }
+}
 
 watch(
   () => ws.selectedIssueId,
@@ -213,7 +243,7 @@ const timeStats = computed(() => {
 async function saveTitle() {
   if (!issue.value) return;
   const trimmed = editTitle.value.trim();
-  if (trimmed && trimmed !== issue.value.title) {
+  if (!isArchived.value && trimmed && trimmed !== issue.value.title) {
     await ws.updateIssue({ id: issue.value.id, title: trimmed });
   } else {
     editTitle.value = issue.value.title;
@@ -221,14 +251,14 @@ async function saveTitle() {
 }
 
 async function saveDescription() {
-  if (!issue.value) return;
+  if (!issue.value || isArchived.value) return;
   if (editDesc.value !== issue.value.description) {
     await ws.updateIssue({ id: issue.value.id, description: editDesc.value });
   }
 }
 
 async function saveLabels() {
-  if (!issue.value) return;
+  if (!issue.value || isArchived.value) return;
   const parsed = editLabels.value
     .split(',')
     .map((s) => s.trim())
@@ -237,13 +267,14 @@ async function saveLabels() {
 }
 
 async function saveComponent() {
-  if (!issue.value) return;
+  if (!issue.value || isArchived.value) return;
   if (editComponent.value.trim() !== issue.value.component) {
     await ws.updateIssue({ id: issue.value.id, component: editComponent.value.trim() });
   }
 }
 
 async function handleAddSubtask() {
+  if (isArchived.value) return;
   const title = newSubtaskTitle.value.trim();
   if (!title || !issue.value) return;
   newSubtaskTitle.value = '';
@@ -265,6 +296,7 @@ async function handleAddSubtask() {
 }
 
 async function toggleSubtaskDone(subId: string, currentStatus: IssueStatus) {
+  if (isArchived.value) return;
   await ws.updateIssue({
     id: subId,
     status: currentStatus === 'done' ? 'todo' : 'done',
@@ -272,7 +304,7 @@ async function toggleSubtaskDone(subId: string, currentStatus: IssueStatus) {
 }
 
 async function submitWorklog() {
-  if (!issue.value || workHours.value <= 0) return;
+  if (!issue.value || isArchived.value || workHours.value <= 0) return;
   await ws.addWorklog({
     issueId: issue.value.id,
     hours: Number(workHours.value),
@@ -284,6 +316,7 @@ async function submitWorklog() {
 }
 
 async function submitComment() {
+  if (isArchived.value) return;
   const body = newCommentBody.value.trim();
   if (!body || !issue.value) return;
   newCommentBody.value = '';
@@ -343,14 +376,22 @@ function formatActionLabel(action: string): string {
           <span class="font-mono text-sm font-bold text-slate-800 dark:text-slate-100">
             {{ issue.key }}
           </span>
+          <span
+            v-if="isArchived"
+            class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+          >
+            <Archive class="w-3 h-3" aria-hidden="true" />
+            {{ prefs.t.issue.archivedBadge }}
+          </span>
         </div>
 
         <div v-if="issue" class="flex items-center gap-2">
           <!-- Status Selector -->
           <select
             :value="issue.status"
+            :disabled="isArchived"
             :aria-label="prefs.t.issue.status"
-            class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+            class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             @change="ws.updateIssue({ id: issue.id, status: ($event.target as HTMLSelectElement).value as IssueStatus })"
           >
             <option value="backlog">{{ prefs.t.status.backlog }}</option>
@@ -380,7 +421,13 @@ function formatActionLabel(action: string): string {
             <input
               v-model="editTitle"
               type="text"
-              class="w-full text-lg font-bold text-slate-900 dark:text-slate-100 bg-transparent border border-transparent hover:border-slate-200 dark:hover:border-slate-800 focus:border-blue-500 rounded-lg px-2 py-1 -mx-2 transition-colors"
+              :readonly="isArchived"
+              :class="[
+                'w-full text-lg font-bold text-slate-900 dark:text-slate-100 bg-transparent border border-transparent rounded-lg px-2 py-1 -mx-2 transition-colors',
+                isArchived
+                  ? 'cursor-default'
+                  : 'hover:border-slate-200 dark:hover:border-slate-800 focus:border-blue-500',
+              ]"
               @blur="saveTitle"
               @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
@@ -396,6 +443,7 @@ function formatActionLabel(action: string): string {
               class="issue-description-editor"
               :label="prefs.t.issue.description"
               :placeholder="prefs.t.issue.descriptionPlaceholder"
+              :readonly="isArchived"
               @click="handleDescriptionImageClick"
               @blur="saveDescription"
             />
@@ -410,6 +458,7 @@ function formatActionLabel(action: string): string {
               </div>
 
               <button
+                v-if="!isArchived"
                 type="button"
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
                 @click="showLogWorkForm = !showLogWorkForm"
@@ -526,8 +575,9 @@ function formatActionLabel(action: string): string {
                 <div class="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
+                    :disabled="isArchived"
                     :aria-label="`Toggle ${sub.key}`"
-                    class="text-slate-500 hover:text-emerald-600 shrink-0"
+                    class="text-slate-500 hover:text-emerald-600 shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
                     @click="toggleSubtaskDone(sub.id, sub.status)"
                   >
                     <CheckSquare
@@ -555,7 +605,7 @@ function formatActionLabel(action: string): string {
               </div>
             </div>
 
-            <form @submit.prevent="handleAddSubtask">
+            <form v-if="!isArchived" @submit.prevent="handleAddSubtask">
               <input
                 v-model="newSubtaskTitle"
                 type="text"
@@ -657,7 +707,7 @@ function formatActionLabel(action: string): string {
 
             <!-- Comments Tab -->
             <div v-if="activeTab === 'comments'" class="space-y-3">
-              <form class="space-y-2" @submit.prevent="submitComment">
+              <form v-if="!isArchived" class="space-y-2" @submit.prevent="submitComment">
                 <textarea
                   v-model="newCommentBody"
                   rows="2"
@@ -688,6 +738,7 @@ function formatActionLabel(action: string): string {
                     <div class="flex items-center gap-2">
                       <span class="text-[11px] text-slate-400">{{ formatTime(cmt.createdAt) }}</span>
                       <button
+                        v-if="!isArchived"
                         type="button"
                         class="text-slate-400 hover:text-rose-500"
                         @click="ws.deleteComment(cmt.id)"
@@ -724,6 +775,7 @@ function formatActionLabel(action: string): string {
                 </div>
 
                 <button
+                  v-if="!isArchived"
                   type="button"
                   class="p-1 text-slate-400 hover:text-rose-500 shrink-0"
                   @click="ws.deleteWorklog(wl.id)"
@@ -769,7 +821,8 @@ function formatActionLabel(action: string): string {
             <label class="col-span-2 text-slate-500 dark:text-slate-400 font-medium">{{ prefs.t.issue.type }}</label>
             <select
               :value="issue.issueType"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              :disabled="isArchived"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -792,7 +845,8 @@ function formatActionLabel(action: string): string {
             </label>
             <select
               :value="issue.priority"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              :disabled="isArchived"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -815,7 +869,8 @@ function formatActionLabel(action: string): string {
             </label>
             <select
               :value="issue.assigneeId || ''"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              :disabled="isArchived"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -849,7 +904,8 @@ function formatActionLabel(action: string): string {
             </label>
             <select
               :value="issue.sprintId || ''"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              :disabled="isArchived"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -871,7 +927,8 @@ function formatActionLabel(action: string): string {
             </label>
             <select
               :value="issue.parentId || ''"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              :disabled="isArchived"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -901,11 +958,12 @@ function formatActionLabel(action: string): string {
             </label>
             <input
               :value="issue.storyPoints ?? ''"
+              :disabled="isArchived"
               type="number"
               min="0"
               max="100"
               placeholder="-"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -925,10 +983,11 @@ function formatActionLabel(action: string): string {
             </label>
             <input
               :value="issue.estimatedHours"
+              :disabled="isArchived"
               type="number"
               step="0.5"
               min="0"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -945,8 +1004,9 @@ function formatActionLabel(action: string): string {
             </label>
             <input
               :value="issue.dueDate || ''"
+              :disabled="isArchived"
               type="date"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @change="
                 ws.updateIssue({
                   id: issue.id,
@@ -964,8 +1024,9 @@ function formatActionLabel(action: string): string {
             <input
               v-model="editComponent"
               type="text"
+              :disabled="isArchived"
               placeholder="Frontend / Rust Core / QA"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @blur="saveComponent"
             />
           </div>
@@ -978,8 +1039,9 @@ function formatActionLabel(action: string): string {
             <input
               v-model="editLabels"
               type="text"
+              :disabled="isArchived"
               placeholder="rust, kanban, ux"
-              class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
               @blur="saveLabels"
             />
           </div>
@@ -988,7 +1050,54 @@ function formatActionLabel(action: string): string {
           <div class="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1 text-[11px] text-slate-400">
             <div>{{ prefs.t.issue.created }}: {{ formatTime(issue.createdAt) }}</div>
             <div>{{ prefs.t.issue.updated }}: {{ formatTime(issue.updatedAt) }}</div>
+            <div v-if="issue.archivedAt">{{ prefs.t.issue.archivedBadge }}: {{ formatTime(issue.archivedAt) }}</div>
           </div>
+        </div>
+      </div>
+
+      <!-- Bottom Action Bar: Archive -->
+      <div
+        class="shrink-0 flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#11162A]"
+      >
+        <div
+          v-if="isArchived"
+          class="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400"
+        >
+          <Archive class="w-3.5 h-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+          <span>{{ prefs.t.issue.archivedHint }}</span>
+        </div>
+
+        <div v-if="!isArchived" class="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <template v-if="confirmingArchive">
+            <span class="text-xs font-medium text-amber-600 dark:text-amber-400">
+              {{ prefs.t.issue.archiveConfirmHint }}
+            </span>
+            <button
+              type="button"
+              :disabled="isArchiving"
+              class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
+              @click="confirmingArchive = false"
+            >
+              {{ prefs.t.issue.cancel }}
+            </button>
+            <button
+              type="button"
+              :disabled="isArchiving"
+              class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-60"
+              @click="handleArchive"
+            >
+              {{ prefs.t.issue.archiveConfirmAction }}
+            </button>
+          </template>
+          <button
+            v-else
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/50 text-xs font-semibold transition-colors"
+            @click="confirmingArchive = true"
+          >
+            <Archive class="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{{ prefs.t.issue.archive }}</span>
+          </button>
         </div>
       </div>
       </aside>

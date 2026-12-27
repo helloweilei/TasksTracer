@@ -237,6 +237,16 @@ pub fn move_issue_cmd(
 }
 
 #[tauri::command]
+pub fn archive_issue_cmd(
+    state: State<'_, DbState>,
+    issue_id: String,
+    actor_id: Option<String>,
+) -> Result<Issue, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::archive_issue(&conn, &issue_id, actor_id)
+}
+
+#[tauri::command]
 pub fn get_issue_detail_cmd(
     state: State<'_, DbState>,
     issue_id: String,

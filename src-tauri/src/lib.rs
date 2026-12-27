@@ -109,6 +109,7 @@ pub fn run() {
             commands::create_issue_cmd,
             commands::update_issue_cmd,
             commands::move_issue_cmd,
+            commands::archive_issue_cmd,
             commands::get_issue_detail_cmd,
             commands::add_comment_cmd,
             commands::delete_comment_cmd,

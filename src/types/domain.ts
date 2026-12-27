@@ -173,6 +173,7 @@ export interface Issue {
   resolution: string | null;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string | null;
 }
 
 export interface CreateIssueInput {

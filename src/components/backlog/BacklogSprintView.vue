@@ -82,7 +82,9 @@ const visibleSprints = computed(() => {
 const plannedSprints = computed(() => ws.projectSprints.filter((s) => s.status === 'planned'));
 
 const nonEpicNonSubIssues = computed(() =>
-  ws.filteredAllProjectIssues.filter((i) => i.issueType !== 'epic' && i.issueType !== 'subtask'),
+  ws.filteredAllProjectIssues.filter(
+    (i) => !i.archivedAt && i.issueType !== 'epic' && i.issueType !== 'subtask',
+  ),
 );
 
 function issuesForSprint(sprintId: string): Issue[] {

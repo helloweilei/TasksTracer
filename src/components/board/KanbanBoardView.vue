@@ -765,7 +765,7 @@ async function commitDropPlacement(
     : [];
 
   const allColIds = ws.projectIssues
-    .filter((i) => i.status === targetStatus && i.id !== issueId)
+    .filter((i) => i.status === targetStatus && i.id !== issueId && !i.archivedAt)
     .sort((a, b) => a.position - b.position)
     .map((i) => i.id);
 
@@ -950,7 +950,7 @@ async function stepStatus(issue: Issue, delta: -1 | 1) {
   if (nextIdx < 0 || nextIdx >= order.length) return;
   const targetStatus = order[nextIdx];
   const colList = ws.projectIssues
-    .filter((i) => i.status === targetStatus && i.id !== issue.id)
+    .filter((i) => i.status === targetStatus && i.id !== issue.id && !i.archivedAt)
     .sort((a, b) => a.position - b.position)
     .map((i) => i.id);
   colList.push(issue.id);

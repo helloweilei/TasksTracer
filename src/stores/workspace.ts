@@ -271,7 +271,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   const filteredBoardIssues = computed<Issue[]>(() => {
     return projectIssues.value
-      .filter((i) => i.issueType !== 'epic' && i.issueType !== 'subtask')
+      .filter((i) => !i.archivedAt && i.issueType !== 'epic' && i.issueType !== 'subtask')
       .filter((i) => {
         const scope = filters.value.sprintScope;
         if (scope === 'active') {
@@ -422,6 +422,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function updateIssue(input: UpdateIssueInput): Promise<Issue | null> {
+    const existing = issues.value.find((i) => i.id === input.id);
+    if (existing?.archivedAt) {
+      pushToast(prefs.t.issue.archivedReadonlyError, 'error');
+      return null;
+    }
     try {
       const updated = await api.updateIssue({
         ...input,
@@ -450,6 +455,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     orderedIds: string[],
     swimlanePatch?: { priority?: Issue['priority']; assigneeId?: string },
   ) {
+    if (issues.value.find((i) => i.id === issueId)?.archivedAt) return;
     // Optimistic UI update for snappy drag & drop
     const prevSnapshot = issues.value.map((i) => ({ ...i }));
     const item = issues.value.find((i) => i.id === issueId);
@@ -491,7 +497,26 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  async function archiveIssue(issueId: string): Promise<Issue | null> {
+    try {
+      const updated = await api.archiveIssue(issueId, prefs.currentUserId);
+      const idx = issues.value.findIndex((i) => i.id === updated.id);
+      if (idx >= 0) issues.value[idx] = updated;
+      if (selectedIssueId.value === updated.id) {
+        await openIssueDetail(updated.id);
+      }
+      const boot = await api.bootstrapWorkspace();
+      recentActivities.value = boot.recentActivities;
+      pushToast(prefs.t.issue.archivedToast);
+      return updated;
+    } catch (err) {
+      pushToast(String(err), 'error');
+      return null;
+    }
+  }
+
   async function addComment(input: Omit<CreateCommentInput, 'authorId'>) {
+    if (issueDetail.value?.issue.id === input.issueId && issueDetail.value.issue.archivedAt) return;
     try {
       await api.addComment({
         ...input,
@@ -519,6 +544,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function addWorklog(input: Omit<CreateWorklogInput, 'authorId'>) {
+    const target = issues.value.find((i) => i.id === input.issueId);
+    if (target?.archivedAt) return;
     try {
       const res = await api.addWorklog({
         ...input,
@@ -887,6 +914,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     createIssue,
     updateIssue,
     moveIssueColumn,
+    archiveIssue,
     addComment,
     deleteComment,
     addWorklog,

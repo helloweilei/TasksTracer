@@ -320,8 +320,10 @@ function readWebDb(): BackupBundle {
     if (raw) {
       const parsed = JSON.parse(raw) as BackupBundle;
       if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
-        const normalized = normalizeProjectDocuments(
-          normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)),
+        const normalized = normalizeIssuesArchivedAt(
+          normalizeProjectDocuments(
+            normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)),
+          ),
         );
         if (normalized !== parsed) writeWebDb(normalized);
         return normalized;
@@ -337,6 +339,19 @@ function readWebDb(): BackupBundle {
 
 function writeWebDb(db: BackupBundle): void {
   localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(db));
+}
+
+function normalizeIssuesArchivedAt(bundle: BackupBundle): BackupBundle {
+  if (!Array.isArray(bundle.issues)) return { ...bundle, issues: [] };
+  const needsNormalization = bundle.issues.some((issue) => issue.archivedAt === undefined);
+  if (!needsNormalization) return bundle;
+  return {
+    ...bundle,
+    issues: bundle.issues.map((issue) => ({
+      ...issue,
+      archivedAt: issue.archivedAt ?? null,
+    })),
+  };
 }
 
 function normalizeProjectDocuments(bundle: BackupBundle): BackupBundle {
@@ -675,7 +690,7 @@ export const api = {
     );
     if (!exists) throw new Error('Board column not found');
     const issueCount = db.issues.filter(
-      (issue) => issue.projectId === projectId && issue.status === status,
+      (issue) => issue.projectId === projectId && issue.status === status && !issue.archivedAt,
     ).length;
     if (issueCount > 0) {
       throw new Error(`Cannot delete this column while it contains ${issueCount} issue(s)`);
@@ -931,6 +946,7 @@ export const api = {
       resolution: input.status === 'done' ? 'done' : null,
       createdAt: ts,
       updatedAt: ts,
+      archivedAt: null,
     };
     db.issues.push(issue);
     db.activities.unshift({
@@ -957,6 +973,7 @@ export const api = {
     const idx = db.issues.findIndex((i) => i.id === input.id);
     if (idx < 0) throw new Error('Issue not found');
     const cur = db.issues[idx];
+    if (cur.archivedAt) throw new Error('Archived issues are read-only and cannot be modified');
     const patchOpt = (oldVal: string | null, next?: string) =>
       next === undefined ? oldVal : next.trim() === '' ? null : next;
     const nextStatus = input.status ?? cur.status;
@@ -1040,6 +1057,7 @@ export const api = {
     const idx = db.issues.findIndex((i) => i.id === issueId);
     if (idx < 0) throw new Error('Issue not found');
     const cur = db.issues[idx];
+    if (cur.archivedAt) throw new Error('Archived issues are read-only and cannot be modified');
     const ts = nowIso();
     db.issues[idx] = {
       ...cur,
@@ -1065,6 +1083,34 @@ export const api = {
         createdAt: ts,
       });
     }
+    writeWebDb(db);
+    return db.issues[idx];
+  },
+
+  async archiveIssue(issueId: string, actorId?: string): Promise<Issue> {
+    if (isTauriRuntime()) {
+      return invoke<Issue>('archive_issue_cmd', { issueId, actorId });
+    }
+    const db = readWebDb();
+    const idx = db.issues.findIndex((i) => i.id === issueId);
+    if (idx < 0) throw new Error('Issue not found');
+    const cur = db.issues[idx];
+    if (cur.archivedAt) return cur;
+    const ts = nowIso();
+    const actor = actorId || 'u-1';
+    db.issues[idx] = { ...cur, archivedAt: ts, updatedAt: ts };
+    db.activities.unshift({
+      id: uid('act'),
+      projectId: cur.projectId,
+      issueId: cur.id,
+      issueKey: cur.key,
+      actorId: actor,
+      action: 'archived',
+      fieldName: 'archived_at',
+      oldValue: null,
+      newValue: 'Archived',
+      createdAt: ts,
+    });
     writeWebDb(db);
     return db.issues[idx];
   },
@@ -1095,6 +1141,10 @@ export const api = {
     }
     const db = readWebDb();
     const ts = nowIso();
+    const targetIssue = db.issues.find((i) => i.id === input.issueId);
+    if (targetIssue?.archivedAt) {
+      throw new Error('Archived issues are read-only and cannot be modified');
+    }
     const cmt: Comment = {
       id: uid('cmt'),
       issueId: input.issueId,
@@ -1138,6 +1188,10 @@ export const api = {
     }
     const db = readWebDb();
     const ts = nowIso();
+    const targetIssue = db.issues.find((i) => i.id === input.issueId);
+    if (targetIssue?.archivedAt) {
+      throw new Error('Archived issues are read-only and cannot be modified');
+    }
     const wl: Worklog = {
       id: uid('wl'),
       issueId: input.issueId,
@@ -1210,8 +1264,10 @@ export const api = {
       throw new Error('Invalid backup file: no projects found');
     }
     writeWebDb(
-      normalizeProjectDocuments(
-        normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)),
+      normalizeIssuesArchivedAt(
+        normalizeProjectDocuments(
+          normalizeProjectBoardColumns(normalizeProjectMemberships(parsed)),
+        ),
       ),
     );
     return this.bootstrapWorkspace();

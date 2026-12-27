@@ -14,11 +14,15 @@ import {
 import { usePreferencesStore } from '@/stores/preferences';
 import { sanitizeRichText } from '@/utils/richText';
 
-const props = defineProps<{
-  modelValue: string;
-  label: string;
-  placeholder: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: string;
+    label: string;
+    placeholder: string;
+    readonly?: boolean;
+  }>(),
+  { readonly: false },
+);
 
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -179,11 +183,13 @@ function syncEditorValue(value: string) {
 }
 
 function handleInput() {
+  if (props.readonly) return;
   errorMessage.value = '';
   emitEditorValue();
 }
 
 function handleBlur() {
+  if (props.readonly) return;
   emitEditorValue();
   focused.value = false;
   emit('blur');
@@ -329,6 +335,7 @@ function handleImageSelection(event: Event) {
 }
 
 function handlePaste(event: ClipboardEvent) {
+  if (props.readonly) return;
   const clipboard = event.clipboardData;
   if (!clipboard) return;
 
@@ -351,6 +358,7 @@ function handlePaste(event: ClipboardEvent) {
 }
 
 function handleDrop(event: DragEvent) {
+  if (props.readonly) return;
   const files = Array.from(event.dataTransfer?.files || []).filter((file) =>
     file.type.startsWith('image/'),
   );
@@ -408,6 +416,7 @@ onMounted(() => syncEditorValue(props.modelValue));
 <template>
   <div class="relative rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
     <div
+      v-if="!readonly"
       class="flex flex-wrap items-center gap-1 border-b border-slate-200 p-1.5 dark:border-slate-700"
       role="toolbar"
       :aria-label="prefs.t.issue.richTextToolbar"
@@ -521,7 +530,7 @@ onMounted(() => syncEditorValue(props.modelValue));
     <div
       ref="editorRef"
       class="rich-text-content rich-text-editor-area min-h-[6rem] max-h-80 overflow-y-auto px-3 py-2 text-sm text-slate-800 outline-none dark:text-slate-100"
-      contenteditable="true"
+      :contenteditable="readonly ? 'false' : 'true'"
       role="textbox"
       aria-multiline="true"
       :aria-label="label"

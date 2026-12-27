@@ -308,6 +308,7 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
             resolution TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
+            archived_at TEXT,
             FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
         );
 
@@ -362,6 +363,7 @@ pub fn init_schema_and_seed(conn: &Connection) -> Result<(), String> {
     ensure_board_column_color_column(conn)?;
     ensure_board_column_visibility_column(conn)?;
     ensure_project_document_columns(conn)?;
+    ensure_issue_archived_column(conn)?;
 
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
@@ -446,6 +448,22 @@ fn ensure_project_document_columns(conn: &Connection) -> Result<(), String> {
             [],
         )
         .map_err(|e| format!("Failed to add project_documents.is_pinned: {e}"))?;
+    }
+    Ok(())
+}
+
+fn ensure_issue_archived_column(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(issues)")
+        .map_err(|e| e.to_string())?;
+    let column_names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    if !column_names.iter().any(|name| name == "archived_at") {
+        conn.execute("ALTER TABLE issues ADD COLUMN archived_at TEXT", [])
+            .map_err(|e| format!("Failed to add issues.archived_at: {e}"))?;
     }
     Ok(())
 }
@@ -1038,6 +1056,7 @@ fn map_issue_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
         resolution: row.get(19)?,
         created_at: row.get(20)?,
         updated_at: row.get(21)?,
+        archived_at: row.get(22)?,
     })
 }
 
@@ -1528,7 +1547,7 @@ pub fn delete_board_column(
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let issue_count: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM issues WHERE project_id = ?1 AND status = ?2",
+            "SELECT COUNT(*) FROM issues WHERE project_id = ?1 AND status = ?2 AND archived_at IS NULL",
             params![project_id, status],
             |row| row.get(0),
         )
@@ -1857,7 +1876,7 @@ pub fn list_issues(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Is
         "SELECT id, project_id, key, title, description, issue_type, status, priority,
                        assignee_id, reporter_id, sprint_id, parent_id, story_points,
                        estimated_hours, logged_hours, labels_json, component, due_date,
-                       position, resolution, created_at, updated_at FROM issues";
+                       position, resolution, created_at, updated_at, archived_at FROM issues";
     let sql = if project_id.is_some() {
         format!("{select_cols} WHERE project_id = ?1 ORDER BY position ASC, created_at DESC")
     } else {
@@ -1881,7 +1900,7 @@ pub fn get_issue(conn: &Connection, issue_id: &str) -> Result<Issue, String> {
         "SELECT id, project_id, key, title, description, issue_type, status, priority,
                 assignee_id, reporter_id, sprint_id, parent_id, story_points,
                 estimated_hours, logged_hours, labels_json, component, due_date,
-                position, resolution, created_at, updated_at
+                position, resolution, created_at, updated_at, archived_at
          FROM issues WHERE id = ?1",
         params![issue_id],
         map_issue_row,
@@ -1993,6 +2012,9 @@ pub fn create_issue(conn: &Connection, input: CreateIssueInput) -> Result<Issue,
 
 pub fn update_issue(conn: &Connection, input: UpdateIssueInput) -> Result<Issue, String> {
     let current = get_issue(conn, &input.id)?;
+    if current.archived_at.is_some() {
+        return Err("Archived issues are read-only and cannot be modified".into());
+    }
     let actor = input.actor_id.clone().unwrap_or_else(|| "u-1".to_string());
 
     let new_title = input
@@ -2163,6 +2185,9 @@ pub fn move_and_reorder_issue(
     actor_id: Option<String>,
 ) -> Result<Issue, String> {
     let current = get_issue(conn, issue_id)?;
+    if current.archived_at.is_some() {
+        return Err("Archived issues are read-only and cannot be modified".into());
+    }
     let actor = actor_id.unwrap_or_else(|| "u-1".to_string());
     let ts = now_iso();
     let new_resolution = if target_status == "done" && current.status != "done" {
@@ -2205,6 +2230,39 @@ pub fn move_and_reorder_issue(
     get_issue(conn, issue_id)
 }
 
+pub fn archive_issue(
+    conn: &Connection,
+    issue_id: &str,
+    actor_id: Option<String>,
+) -> Result<Issue, String> {
+    let current = get_issue(conn, issue_id)?;
+    if current.archived_at.is_some() {
+        return Ok(current);
+    }
+    let actor = actor_id.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "u-1".to_string());
+    let ts = now_iso();
+
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE issues SET archived_at = ?1, updated_at = ?1 WHERE id = ?2",
+        params![ts, issue_id],
+    )
+    .map_err(|e| e.to_string())?;
+    record_activity(
+        &tx,
+        &current.project_id,
+        Some(&current.id),
+        Some(&current.key),
+        &actor,
+        "archived",
+        Some("archived_at"),
+        None,
+        Some("Archived"),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    get_issue(conn, issue_id)
+}
+
 pub fn get_issue_detail(conn: &Connection, issue_id: &str) -> Result<IssueDetailPayload, String> {
     let issue = get_issue(conn, issue_id)?;
 
@@ -2214,7 +2272,7 @@ pub fn get_issue_detail(conn: &Connection, issue_id: &str) -> Result<IssueDetail
             "SELECT id, project_id, key, title, description, issue_type, status, priority,
                     assignee_id, reporter_id, sprint_id, parent_id, story_points,
                     estimated_hours, logged_hours, labels_json, component, due_date,
-                    position, resolution, created_at, updated_at
+                    position, resolution, created_at, updated_at, archived_at
              FROM issues WHERE parent_id = ?1 ORDER BY position ASC, created_at ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -2310,6 +2368,9 @@ pub fn add_comment(conn: &Connection, input: CreateCommentInput) -> Result<Comme
         return Err("Comment body cannot be empty".into());
     }
     let issue = get_issue(conn, &input.issue_id)?;
+    if issue.archived_at.is_some() {
+        return Err("Archived issues are read-only and cannot be modified".into());
+    }
     let id = format!("cmt-{}", Uuid::new_v4());
     let ts = now_iso();
 
@@ -2376,6 +2437,9 @@ pub fn add_worklog(conn: &Connection, input: CreateWorklogInput) -> Result<(Work
         return Err("Worklog hours must be greater than 0".into());
     }
     let issue = get_issue(conn, &input.issue_id)?;
+    if issue.archived_at.is_some() {
+        return Err("Archived issues are read-only and cannot be modified".into());
+    }
     let id = format!("wl-{}", Uuid::new_v4());
     let ts = now_iso();
 
@@ -2874,12 +2938,12 @@ pub fn import_backup(
                 id, project_id, key, title, description, issue_type, status, priority,
                 assignee_id, reporter_id, sprint_id, parent_id, story_points,
                 estimated_hours, logged_hours, labels_json, component, due_date,
-                position, resolution, created_at, updated_at
+                position, resolution, created_at, updated_at, archived_at
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17, ?18,
-                ?19, ?20, ?21, ?22
+                ?19, ?20, ?21, ?22, ?23
             )",
             params![
                 i.id,
@@ -2903,7 +2967,8 @@ pub fn import_backup(
                 i.position,
                 i.resolution,
                 i.created_at,
-                i.updated_at
+                i.updated_at,
+                i.archived_at
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -3238,10 +3303,65 @@ mod tests {
         assert_eq!(detail.worklogs.len(), 1);
         assert!(detail.activities.len() >= 3);
 
+        // Archive issue and verify read-only enforcement & persistence
+        assert!(created.archived_at.is_none());
+        let archived = archive_issue(&conn, &created.id, Some("u-3".into())).expect("archive issue");
+        assert!(archived.archived_at.is_some());
+        assert_eq!(get_issue(&conn, &created.id).unwrap().archived_at, archived.archived_at);
+        assert!(update_issue(
+            &conn,
+            UpdateIssueInput {
+                id: created.id.clone(),
+                title: Some("Should not change".into()),
+                description: None,
+                issue_type: None,
+                status: None,
+                priority: None,
+                assignee_id: None,
+                sprint_id: None,
+                parent_id: None,
+                story_points: None,
+                estimated_hours: None,
+                labels: None,
+                component: None,
+                due_date: None,
+                position: None,
+                resolution: None,
+                actor_id: Some("u-3".into()),
+            },
+        )
+        .is_err());
+        assert!(move_and_reorder_issue(&conn, &created.id, "in_progress", &[], Some("u-3".into())).is_err());
+        assert!(add_comment(
+            &conn,
+            CreateCommentInput {
+                issue_id: created.id.clone(),
+                author_id: "u-3".into(),
+                body: "blocked comment".into(),
+            },
+        )
+        .is_err());
+        assert!(add_worklog(
+            &conn,
+            CreateWorklogInput {
+                issue_id: created.id.clone(),
+                author_id: "u-3".into(),
+                hours: 1.0,
+                work_date: "2026-12-21".into(),
+                description: "blocked worklog".into(),
+            },
+        )
+        .is_err());
+
         // Export & re-import roundtrip
         let backup = export_backup(&conn).expect("export");
         let restored = import_backup(&conn, backup).expect("import");
-        assert!(restored.issues.iter().any(|i| i.key == "TT-14"));
+        let restored_archived = restored
+            .issues
+            .iter()
+            .find(|i| i.key == "TT-14")
+            .expect("archived issue restored");
+        assert_eq!(restored_archived.archived_at, archived.archived_at);
     }
 
     #[test]

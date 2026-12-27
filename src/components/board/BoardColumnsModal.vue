@@ -117,7 +117,7 @@ function columnName(column: BoardColumn): string {
 }
 
 function columnIssueCount(status: IssueStatus): number {
-  return ws.projectIssues.filter((issue) => issue.status === status).length;
+  return ws.projectIssues.filter((issue) => issue.status === status && !issue.archivedAt).length;
 }
 
 function startRename(column: BoardColumn) {
