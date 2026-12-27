@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build && node scripts/move-tauri-bundle.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",

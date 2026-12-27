@@ -98,3 +98,5 @@ cd src-tauri && cargo test
 ```bash
 npm run tauri:build
 ```
+
+打包成功后，各平台的安装包会自动整理到项目根目录的 `release/bundle` 文件夹。请从中下载与当前操作系统匹配的安装包。
