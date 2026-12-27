@@ -791,6 +791,12 @@ body.kanban-column-dragging * {
   font-weight: 600;
 }
 
+.is-required::after {
+  content: " *";
+  color: #e11d48;
+  font-weight: 600;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

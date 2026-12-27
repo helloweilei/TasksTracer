@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { User } from 'lucide-vue-next';
+import { usePreferencesStore } from '@/stores/preferences';
 import type { Member } from '@/types/domain';
 
 const props = withDefaults(
@@ -15,6 +16,8 @@ const props = withDefaults(
     showName: false,
   },
 );
+
+const prefs = usePreferencesStore();
 
 const initials = computed(() => {
   if (!props.member?.name) return '';
@@ -45,7 +48,7 @@ const sizeCls = computed(() => {
   <span class="inline-flex items-center gap-1.5 min-w-0">
     <span
       v-if="member"
-      :title="`${member.name} (${member.role})`"
+      :title="`${member.name} (${prefs.roleLabel(member.role)})`"
       :style="{ backgroundColor: member.avatarColor }"
       :class="[
         'inline-flex items-center justify-center rounded-full font-semibold text-white shrink-0 select-none',

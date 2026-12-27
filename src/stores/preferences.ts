@@ -65,12 +65,18 @@ export const usePreferencesStore = defineStore('preferences', () => {
     sidebarCollapsed.value = !sidebarCollapsed.value;
   }
 
+  function roleLabel(role: string): string {
+    const map = t.value.settings.memberRoles as Record<string, string>;
+    return map[role] || role;
+  }
+
   return {
     theme,
     locale,
     sidebarCollapsed,
     currentUserId,
     t,
+    roleLabel,
     toggleTheme,
     toggleLocale,
     toggleSidebar,

@@ -973,7 +973,7 @@ function formatActionLabel(action: string): string {
           <!-- Labels -->
           <div class="space-y-1">
             <label class="block text-slate-500 dark:text-slate-400 font-medium">
-              {{ prefs.t.issue.labels }}
+              {{ prefs.t.issue.labelsCommaSeparated }}
             </label>
             <input
               v-model="editLabels"

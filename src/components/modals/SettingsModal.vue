@@ -14,6 +14,7 @@ import {
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { api, isTauriRuntime } from '@/services/api';
+import { DEFAULT_MEMBER_ROLE, PRESET_MEMBER_ROLES } from '@/constants/presets';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
@@ -37,15 +38,25 @@ const tabs = computed(() => [
 const memberSearch = ref('');
 const memberName = ref('');
 const memberEmail = ref('');
-const memberRole = ref('Engineer');
+const memberRole = ref<string>(DEFAULT_MEMBER_ROLE);
 const memberColor = ref('#2563EB');
 const editingMemberId = ref<string | null>(null);
 const pendingDeleteMemberId = ref<string | null>(null);
+const roleOptions = computed<string[]>(() => {
+  const options: string[] = [...PRESET_MEMBER_ROLES];
+  const current = memberRole.value.trim();
+  if (current && !options.includes(current)) {
+    options.push(current);
+  }
+  return options;
+});
 const filteredMembers = computed(() => {
   const query = memberSearch.value.trim().toLocaleLowerCase();
   if (!query) return ws.members;
   return ws.members.filter((member) =>
-    [member.name, member.email, member.role].some((value) => value.toLocaleLowerCase().includes(query)),
+    [member.name, member.email, member.role, prefs.roleLabel(member.role)].some((value) =>
+      value.toLocaleLowerCase().includes(query),
+    ),
   );
 });
 
@@ -166,7 +177,7 @@ async function onWebFileSelected(event: Event) {
 function resetMemberForm() {
   memberName.value = '';
   memberEmail.value = '';
-  memberRole.value = 'Engineer';
+  memberRole.value = DEFAULT_MEMBER_ROLE;
   memberColor.value = '#2563EB';
   editingMemberId.value = null;
 }
@@ -423,13 +434,16 @@ async function deletePendingMember() {
                 :placeholder="prefs.t.settings.memberEmail"
                 class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
-              <input
+              <select
                 v-model="memberRole"
-                type="text"
                 required
-                :placeholder="prefs.t.settings.memberRole"
+                :aria-label="prefs.t.settings.memberRole"
                 class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-              />
+              >
+                <option v-for="role in roleOptions" :key="role" :value="role">
+                  {{ prefs.roleLabel(role) }}
+                </option>
+              </select>
               <div class="flex items-center gap-2">
                 <input
                   v-model="memberColor"
@@ -504,7 +518,7 @@ async function deletePendingMember() {
                       {{ member.name }}
                     </div>
                     <div class="truncate text-[11px] text-slate-500">
-                      {{ member.role }} · {{ member.email }}
+                      {{ prefs.roleLabel(member.role) }} · {{ member.email }}
                     </div>
                   </div>
                 </div>

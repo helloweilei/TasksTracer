@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
+import { PRESET_ISSUE_COMPONENTS, PRESET_ISSUE_LABELS } from '@/constants/presets';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
+import LabelTagSelect from '@/components/common/LabelTagSelect.vue';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
 import type { IssuePriority, IssueStatus, IssueType } from '@/types/domain';
 
@@ -20,10 +22,37 @@ const sprintId = ref<string>('');
 const parentId = ref<string>('');
 const storyPoints = ref<string>('3');
 const estimatedHours = ref<number>(4);
-const component = ref<string>('');
-const labelsRaw = ref<string>('');
+const OTHER_COMPONENT_VALUE = '__other__';
+const componentOption = ref<string>('Frontend');
+const customComponent = ref<string>('');
+const selectedLabels = ref<string[]>([]);
 const dueDate = ref<string>('');
 const isSubmitting = ref(false);
+
+const availableLabels = computed<string[]>(() => {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  const pushUnique = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(trimmed);
+  };
+  for (const preset of PRESET_ISSUE_LABELS) pushUnique(preset);
+  for (const iss of ws.issues) {
+    if (iss.projectId === projectId.value) {
+      for (const lbl of iss.labels) pushUnique(lbl);
+    }
+  }
+  for (const iss of ws.issues) {
+    if (iss.projectId !== projectId.value) {
+      for (const lbl of iss.labels) pushUnique(lbl);
+    }
+  }
+  return list;
+});
 
 watch(
   () => ws.showCreateIssueModal,
@@ -41,8 +70,15 @@ watch(
       parentId.value = d.parentId || '';
       storyPoints.value = d.storyPoints !== undefined && d.storyPoints !== null ? String(d.storyPoints) : '3';
       estimatedHours.value = d.estimatedHours ?? 4;
-      component.value = d.component || 'Frontend';
-      labelsRaw.value = (d.labels || []).join(', ');
+      const initialComponent = d.component || 'Frontend';
+      if ((PRESET_ISSUE_COMPONENTS as readonly string[]).includes(initialComponent)) {
+        componentOption.value = initialComponent;
+        customComponent.value = '';
+      } else {
+        componentOption.value = OTHER_COMPONENT_VALUE;
+        customComponent.value = initialComponent;
+      }
+      selectedLabels.value = [...(d.labels || [])];
       dueDate.value = d.dueDate || '';
     }
   },
@@ -74,11 +110,10 @@ async function handleSubmit() {
       parentId: parentId.value || null,
       storyPoints: storyPoints.value.trim() === '' ? null : Number(storyPoints.value),
       estimatedHours: Number(estimatedHours.value || 0),
-      labels: labelsRaw.value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-      component: component.value.trim(),
+      labels: [...selectedLabels.value],
+      component: (
+        componentOption.value === OTHER_COMPONENT_VALUE ? customComponent.value : componentOption.value
+      ).trim(),
       dueDate: dueDate.value || null,
     });
     if (created) {
@@ -159,8 +194,8 @@ async function handleSubmit() {
         </div>
 
         <div>
-          <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-            {{ prefs.t.issue.title }} *
+          <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1 is-required">
+            {{ prefs.t.issue.title }}
           </label>
           <input
             v-model="title"
@@ -254,10 +289,19 @@ async function handleSubmit() {
             <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
               {{ prefs.t.issue.component }}
             </label>
-            <input
-              v-model="component"
-              type="text"
+            <select
+              v-model="componentOption"
               class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+            >
+              <option v-for="opt in PRESET_ISSUE_COMPONENTS" :key="opt" :value="opt">{{ opt }}</option>
+              <option :value="OTHER_COMPONENT_VALUE">{{ prefs.t.issue.componentOther }}</option>
+            </select>
+            <input
+              v-if="componentOption === OTHER_COMPONENT_VALUE"
+              v-model="customComponent"
+              type="text"
+              :placeholder="prefs.t.issue.componentOtherPlaceholder"
+              class="mt-1.5 w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
             />
           </div>
           <div>
@@ -272,7 +316,7 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 items-start gap-3">
           <div v-if="issueType !== 'epic'">
             <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
               {{ prefs.t.issue.epicLink }}
@@ -293,15 +337,17 @@ async function handleSubmit() {
               </option>
             </select>
           </div>
-          <div>
-            <label class="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+          <div :class="issueType === 'epic' ? 'sm:col-span-2' : ''">
+            <label
+              for="create-issue-labels-input"
+              class="block font-medium text-slate-600 dark:text-slate-300 mb-1"
+            >
               {{ prefs.t.issue.labels }}
             </label>
-            <input
-              v-model="labelsRaw"
-              type="text"
-              placeholder="frontend, performance"
-              class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+            <LabelTagSelect
+              v-model="selectedLabels"
+              :options="availableLabels"
+              input-id="create-issue-labels-input"
             />
           </div>
         </div>

@@ -141,7 +141,7 @@ const swimlanes = computed<SwimlaneGroup[]>(() => {
   if (ws.boardSwimlane === 'assignee') {
     const groups: SwimlaneGroup[] = ws.members.map((m) => ({
       id: m.id,
-      title: `${m.name} · ${m.role}`,
+      title: `${m.name} · ${prefs.roleLabel(m.role)}`,
       issues: list.filter((i) => i.assigneeId === m.id),
     }));
     const unassigned = list.filter((i) => !i.assigneeId);

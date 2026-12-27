@@ -406,7 +406,7 @@ function formatAction(action: string): string {
               <MemberAvatar :member="row.member" size="md" />
               <div>
                 <div class="font-semibold text-slate-900 dark:text-slate-100">{{ row.member.name }}</div>
-                <div class="text-[11px] text-slate-500">{{ row.member.role }}</div>
+                <div class="text-[11px] text-slate-500">{{ prefs.roleLabel(row.member.role) }}</div>
               </div>
             </div>
 

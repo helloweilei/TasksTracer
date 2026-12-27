@@ -25,7 +25,9 @@ const matchingMembers = computed(() => {
     const alreadyAdded = ws.currentProject?.memberIds.includes(member.id);
     const matchesQuery =
       !query ||
-      [member.name, member.email, member.role].some((value) => value.toLocaleLowerCase().includes(query));
+      [member.name, member.email, member.role, prefs.roleLabel(member.role)].some((value) =>
+        value.toLocaleLowerCase().includes(query),
+      );
     return !alreadyAdded && matchesQuery;
   });
 });
@@ -176,7 +178,7 @@ async function removeProjectMember(memberId: string) {
                 <span class="block truncate font-medium text-slate-800 dark:text-slate-100">
                   {{ member.name }}
                 </span>
-                <span class="block truncate text-[10px] text-slate-500">{{ member.email }} · {{ member.role }}</span>
+                <span class="block truncate text-[10px] text-slate-500">{{ member.email }} · {{ prefs.roleLabel(member.role) }}</span>
               </span>
             </button>
             <p
@@ -203,7 +205,7 @@ async function removeProjectMember(memberId: string) {
             <MemberAvatar :member="member" size="md" />
             <div class="min-w-0 flex-1">
               <div class="font-semibold text-slate-900 dark:text-slate-100 truncate">{{ member.name }}</div>
-              <div class="text-[11px] text-slate-500 truncate">{{ member.role }} · {{ member.email }}</div>
+              <div class="text-[11px] text-slate-500 truncate">{{ prefs.roleLabel(member.role) }} · {{ member.email }}</div>
             </div>
             <button
               type="button"
