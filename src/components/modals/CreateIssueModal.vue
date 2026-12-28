@@ -20,7 +20,7 @@ const priority = ref<IssuePriority>('medium');
 const assigneeId = ref<string>('');
 const sprintId = ref<string>('');
 const parentId = ref<string>('');
-const storyPoints = ref<string>('3');
+const storyPoints = ref<number>(3);
 const estimatedHours = ref<number>(4);
 const OTHER_COMPONENT_VALUE = '__other__';
 const componentOption = ref<string>('Frontend');
@@ -68,7 +68,7 @@ watch(
       assigneeId.value = d.assigneeId ?? prefs.currentUserId;
       sprintId.value = d.sprintId !== undefined ? d.sprintId || '' : ws.activeSprint?.id || '';
       parentId.value = d.parentId || '';
-      storyPoints.value = d.storyPoints !== undefined && d.storyPoints !== null ? String(d.storyPoints) : '3';
+      storyPoints.value = d.storyPoints !== undefined && d.storyPoints !== null ? d.storyPoints : 3;
       estimatedHours.value = d.estimatedHours ?? 4;
       const initialComponent = d.component || 'Frontend';
       if ((PRESET_ISSUE_COMPONENTS as readonly string[]).includes(initialComponent)) {
@@ -108,7 +108,7 @@ async function handleSubmit() {
       reporterId: prefs.currentUserId,
       sprintId: sprintId.value || null,
       parentId: parentId.value || null,
-      storyPoints: storyPoints.value.trim() === '' ? null : Number(storyPoints.value),
+      storyPoints: storyPoints.value || null,
       estimatedHours: Number(estimatedHours.value || 0),
       labels: [...selectedLabels.value],
       component: (

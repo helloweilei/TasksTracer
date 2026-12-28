@@ -18,7 +18,9 @@ import {
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { PRESET_ISSUE_COMPONENTS, PRESET_ISSUE_LABELS } from '@/constants/presets';
 import IssueBadges from '@/components/common/IssueBadges.vue';
+import LabelTagSelect from '@/components/common/LabelTagSelect.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
 import { getDocumentSummaryMeta } from '@/utils/documentMarkdown';
@@ -27,10 +29,13 @@ import type { IssueDetailPayload, IssuePriority, IssueStatus, IssueType } from '
 const prefs = usePreferencesStore();
 const ws = useWorkspaceStore();
 
+const OTHER_COMPONENT_VALUE = '__other__';
 const editTitle = ref<string>('');
 const editDesc = ref<string>('');
-const editLabels = ref<string>('');
-const editComponent = ref<string>('');
+const editLabels = ref<string[]>([]);
+const componentOption = ref<string>('Frontend');
+const customComponent = ref<string>('');
+const customComponentInput = ref<HTMLInputElement | null>(null);
 const previewImage = ref<{ src: string; alt: string } | null>(null);
 const previewCloseButton = ref<HTMLButtonElement | null>(null);
 const previewFocusTarget = ref<HTMLElement | null>(null);
@@ -195,14 +200,46 @@ function createDocumentFromIssue() {
   });
 }
 
+const availableLabels = computed<string[]>(() => {
+  const projectId = issue.value?.projectId;
+  const seen = new Set<string>();
+  const list: string[] = [];
+  const pushUnique = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(trimmed);
+  };
+  for (const preset of PRESET_ISSUE_LABELS) pushUnique(preset);
+  for (const iss of ws.issues) {
+    if (iss.projectId === projectId) {
+      for (const lbl of iss.labels) pushUnique(lbl);
+    }
+  }
+  for (const iss of ws.issues) {
+    if (iss.projectId !== projectId) {
+      for (const lbl of iss.labels) pushUnique(lbl);
+    }
+  }
+  return list;
+});
+
 watch(
   issue,
   (val) => {
     if (val) {
       editTitle.value = val.title;
       editDesc.value = val.description;
-      editLabels.value = val.labels.join(', ');
-      editComponent.value = val.component;
+      editLabels.value = [...val.labels];
+      if ((PRESET_ISSUE_COMPONENTS as readonly string[]).includes(val.component)) {
+        componentOption.value = val.component;
+        customComponent.value = '';
+      } else {
+        componentOption.value = OTHER_COMPONENT_VALUE;
+        customComponent.value = val.component;
+      }
     }
   },
   { immediate: true },
@@ -257,19 +294,31 @@ async function saveDescription() {
   }
 }
 
-async function saveLabels() {
+async function saveLabels(next: string[]) {
   if (!issue.value || isArchived.value) return;
-  const parsed = editLabels.value
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  await ws.updateIssue({ id: issue.value.id, labels: parsed });
+  await ws.updateIssue({ id: issue.value.id, labels: [...next] });
 }
 
-async function saveComponent() {
+async function handleComponentOptionChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  componentOption.value = value;
   if (!issue.value || isArchived.value) return;
-  if (editComponent.value.trim() !== issue.value.component) {
-    await ws.updateIssue({ id: issue.value.id, component: editComponent.value.trim() });
+  if (value === OTHER_COMPONENT_VALUE) {
+    await nextTick();
+    customComponentInput.value?.focus();
+    return;
+  }
+  if (value !== issue.value.component) {
+    await ws.updateIssue({ id: issue.value.id, component: value });
+  }
+}
+
+async function saveCustomComponent() {
+  if (!issue.value || isArchived.value || componentOption.value !== OTHER_COMPONENT_VALUE) return;
+  const trimmed = customComponent.value.trim();
+  customComponent.value = trimmed;
+  if (trimmed !== issue.value.component) {
+    await ws.updateIssue({ id: issue.value.id, component: trimmed });
   }
 }
 
@@ -1017,32 +1066,46 @@ function formatActionLabel(action: string): string {
           </div>
 
           <!-- Component -->
-          <div class="grid grid-cols-5 items-center gap-2">
-            <label class="col-span-2 text-slate-500 dark:text-slate-400 font-medium">
+          <div class="grid grid-cols-5 items-start gap-2">
+            <label class="col-span-2 pt-1.5 text-slate-500 dark:text-slate-400 font-medium">
               {{ prefs.t.issue.component }}
             </label>
-            <input
-              v-model="editComponent"
-              type="text"
-              :disabled="isArchived"
-              placeholder="Frontend / Rust Core / QA"
-              class="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
-              @blur="saveComponent"
-            />
+            <div class="col-span-3">
+              <select
+                :value="componentOption"
+                :disabled="isArchived"
+                :aria-label="prefs.t.issue.component"
+                class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                @change="handleComponentOptionChange"
+              >
+                <option v-for="opt in PRESET_ISSUE_COMPONENTS" :key="opt" :value="opt">{{ opt }}</option>
+                <option :value="OTHER_COMPONENT_VALUE">{{ prefs.t.issue.componentOther }}</option>
+              </select>
+              <input
+                v-if="componentOption === OTHER_COMPONENT_VALUE"
+                ref="customComponentInput"
+                v-model="customComponent"
+                type="text"
+                :disabled="isArchived"
+                :placeholder="prefs.t.issue.componentOtherPlaceholder"
+                class="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                @blur="saveCustomComponent"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
+              />
+            </div>
           </div>
 
           <!-- Labels -->
           <div class="space-y-1">
-            <label class="block text-slate-500 dark:text-slate-400 font-medium">
-              {{ prefs.t.issue.labelsCommaSeparated }}
+            <label :for="`detail-labels-${issue.id}`" class="block text-slate-500 dark:text-slate-400 font-medium">
+              {{ prefs.t.issue.labels }}
             </label>
-            <input
+            <LabelTagSelect
               v-model="editLabels"
-              type="text"
+              :options="availableLabels"
+              :input-id="`detail-labels-${issue.id}`"
               :disabled="isArchived"
-              placeholder="rust, kanban, ux"
-              class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
-              @blur="saveLabels"
+              @update:model-value="saveLabels"
             />
           </div>
 

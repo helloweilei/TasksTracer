@@ -379,6 +379,11 @@ body.kanban-column-dragging * {
   color: #2563eb;
   text-decoration: underline;
   text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.rich-text-content a:hover {
+  text-decoration-thickness: 2px;
 }
 
 .dark .rich-text-content a {
@@ -687,6 +692,7 @@ body.kanban-column-dragging * {
   color: var(--accent-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .document-prose img.doc-zoomable-image {

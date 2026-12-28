@@ -3045,6 +3045,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "uuid",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

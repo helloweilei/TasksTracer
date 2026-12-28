@@ -380,3 +380,93 @@ pub fn migrate_database_storage_cmd(
     *current_path = new_path.clone();
     Ok(new_path.to_string_lossy().into_owned())
 }
+
+fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("Link URL is empty.".into());
+    }
+    if trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid link URL.".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://")
+        && !lower.starts_with("https://")
+        && !lower.starts_with("mailto:")
+    {
+        return Err("Only http(s) and mailto links can be opened.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn open_url_with_system(url: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(url)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let operation: Vec<u16> = "open\0".encode_utf16().collect();
+    // SAFETY: `wide` and `operation` are NUL-terminated UTF-16 buffers valid for the duration of the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) <= 32 {
+        return Err(format!("System failed to open link (code {}).", result as isize));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn open_url_with_system(url: &str) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| format!("Failed to open link: {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn open_url_with_system(url: &str) -> Result<(), String> {
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| format!("Failed to open link: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_external_url_cmd(url: String) -> Result<(), String> {
+    let safe_url = validate_external_url(&url)?;
+    open_url_with_system(&safe_url)
+}
+
+#[cfg(test)]
+mod external_url_tests {
+    use super::validate_external_url;
+
+    #[test]
+    fn accepts_http_https_and_mailto() {
+        assert!(validate_external_url("https://juejin.cn/post/123").is_ok());
+        assert!(validate_external_url("http://localhost:1420/docs").is_ok());
+        assert!(validate_external_url("mailto:team@example.com").is_ok());
+    }
+
+    #[test]
+    fn rejects_unsafe_or_malformed_schemes() {
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_url("https://example.com\nscript").is_err());
+        assert!(validate_external_url("").is_err());
+    }
+}

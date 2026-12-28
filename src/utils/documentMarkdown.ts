@@ -358,7 +358,7 @@ export function renderProjectDocument(
       const safe = safeHref(rawHref);
       if (!safe) return children;
       const targetAttrs = safe.external ? ' target="_blank" rel="noopener noreferrer"' : '';
-      return `<a href="${escapeHtml(safe.href)}"${targetAttrs}>${children}</a>`;
+      return `<a href="${escapeHtml(safe.href)}"${targetAttrs} title="${escapeHtml(safe.href)}">${children}</a>`;
     }
 
     if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {

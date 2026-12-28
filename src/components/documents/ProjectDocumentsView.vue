@@ -42,6 +42,7 @@ import IssueBadges from '@/components/common/IssueBadges.vue';
 import MemberAvatar from '@/components/common/MemberAvatar.vue';
 import type { Issue, PendingDocumentDraft, ProjectDocument, ProjectDocumentCategory } from '@/types/domain';
 import { richTextToMarkdown } from '@/utils/richText';
+import { openExternalLink } from '@/utils/openExternalLink';
 import {
   buildSearchSnippet,
   countReadableUnits,
@@ -662,6 +663,28 @@ function updateActiveHeadingOnScroll() {
 function handleArticleClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null;
   if (!target) return;
+
+  // 0. Links -> system browser (external) or in-page heading scroll (#anchor)
+  const anchor = target.closest<HTMLAnchorElement>('a[href]');
+  if (anchor) {
+    const href = anchor.getAttribute('href') || '';
+    event.preventDefault();
+    if (href.startsWith('#')) {
+      const id = decodeURIComponent(href.slice(1));
+      const container = anchor.closest('article') || docScrollContainer.value;
+      const headingEl = id ? container?.querySelector<HTMLElement>(`#${CSS.escape(id)}`) : null;
+      headingEl?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      });
+      return;
+    }
+    void openExternalLink(href).catch((err) => {
+      console.error('Failed to open external link:', err);
+      ws.pushToast(prefs.t.issue.richTextLinkOpenError, 'error');
+    });
+    return;
+  }
 
   // 1. Inline #Issue pill -> open IssueDetailDrawer
   const issueButton = target.closest<HTMLElement>('[data-issue-id]');

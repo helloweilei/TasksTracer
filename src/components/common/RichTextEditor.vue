@@ -13,6 +13,7 @@ import {
 } from 'lucide-vue-next';
 import { usePreferencesStore } from '@/stores/preferences';
 import { sanitizeRichText } from '@/utils/richText';
+import { openExternalLink } from '@/utils/openExternalLink';
 
 const props = withDefaults(
   defineProps<{
@@ -186,6 +187,21 @@ function handleInput() {
   if (props.readonly) return;
   errorMessage.value = '';
   emitEditorValue();
+}
+
+function handleEditorClick(event: MouseEvent) {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const anchor = target.closest('a');
+  if (!anchor || !editorRef.value?.contains(anchor)) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  const href = anchor.getAttribute('href') || '';
+  void openExternalLink(href).catch((err) => {
+    console.error('Failed to open external link:', err);
+    errorMessage.value = prefs.t.issue.richTextLinkOpenError;
+  });
 }
 
 function handleBlur() {
@@ -541,6 +557,7 @@ onMounted(() => syncEditorValue(props.modelValue));
       @keyup="rememberSelection"
       @mouseup="rememberSelection"
       @paste="handlePaste"
+      @click="handleEditorClick"
       @dragover.prevent
       @drop="handleDrop"
       @keydown.esc="emojiOpen = false; linkOpen = false"

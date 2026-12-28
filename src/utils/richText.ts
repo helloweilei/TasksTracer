@@ -79,7 +79,9 @@ export function sanitizeRichText(value: string | null | undefined): string {
     if (tag === 'br' || tag === 'hr') return `<${tag}>`;
     if (tag === 'a') {
       const href = safeLink(element.getAttribute('href') || '');
-      return href ? `<a href="${escapeHtml(href)}" rel="noopener noreferrer">${children}</a>` : children;
+      return href
+        ? `<a href="${escapeHtml(href)}" title="${escapeHtml(href)}" rel="noopener noreferrer">${children}</a>`
+        : children;
     }
     return `<${tag}>${children}</${tag}>`;
   };

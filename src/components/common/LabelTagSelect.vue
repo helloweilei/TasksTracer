@@ -8,10 +8,12 @@ const props = withDefaults(
     modelValue: string[];
     options?: readonly string[];
     inputId?: string;
+    disabled?: boolean;
   }>(),
   {
     options: () => [],
     inputId: undefined,
+    disabled: false,
   },
 );
 
@@ -113,6 +115,7 @@ function updateDropdownPosition() {
 }
 
 function openDropdown() {
+  if (props.disabled) return;
   if (!isOpen.value) {
     isOpen.value = true;
   }
@@ -136,11 +139,13 @@ function toggleDropdown() {
 }
 
 function handleContainerClick() {
+  if (props.disabled) return;
   inputRef.value?.focus();
   openDropdown();
 }
 
 function toggleOption(tag: string) {
+  if (props.disabled) return;
   const lower = tag.toLowerCase();
   if (isSelected(tag)) {
     emit(
@@ -169,6 +174,7 @@ function handleOptionSelect(tag: string) {
 }
 
 function removeTag(tag: string) {
+  if (props.disabled) return;
   emit(
     'update:modelValue',
     props.modelValue.filter((item) => item !== tag),
@@ -179,6 +185,7 @@ function removeTag(tag: string) {
 }
 
 function commitInputTag(rawValue?: string) {
+  if (props.disabled) return;
   const source = rawValue ?? query.value;
   const segments = source
     .split(/[,，]/)
@@ -220,7 +227,7 @@ function scrollActiveIntoView() {
 }
 
 function handleInputKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return;
+  if (props.disabled || event.isComposing || event.keyCode === 229) return;
 
   if (event.key === 'Enter') {
     event.preventDefault();
@@ -314,6 +321,13 @@ watch(
   },
 );
 
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled) closeDropdown();
+  },
+);
+
 watch(isOpen, (open) => {
   if (open) {
     updateDropdownPosition();
@@ -340,7 +354,12 @@ onUnmounted(() => {
 <template>
   <div
     ref="containerRef"
-    class="flex min-h-8 w-full cursor-text items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 transition-colors focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:focus-within:border-blue-400"
+    :class="[
+      'flex min-h-8 w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 transition-colors dark:border-slate-700 dark:bg-slate-900',
+      disabled
+        ? 'cursor-not-allowed opacity-60'
+        : 'cursor-text focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:focus-within:border-blue-400',
+    ]"
     @click="handleContainerClick"
   >
     <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -352,6 +371,7 @@ onUnmounted(() => {
         <Tag class="h-2.5 w-2.5 shrink-0 opacity-75" aria-hidden="true" />
         <span class="max-w-40 truncate">{{ tag }}</span>
         <button
+          v-if="!disabled"
           type="button"
           :aria-label="`${prefs.t.issue.removeLabel}: ${tag}`"
           class="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm text-blue-500 transition-colors hover:bg-blue-200/70 hover:text-blue-800 dark:text-blue-300 dark:hover:bg-blue-800/60 dark:hover:text-blue-100"
@@ -368,6 +388,8 @@ onUnmounted(() => {
         v-model="query"
         type="text"
         role="combobox"
+        :disabled="disabled"
+        :readonly="disabled"
         autocomplete="off"
         aria-autocomplete="list"
         :aria-expanded="isOpen"
@@ -383,6 +405,7 @@ onUnmounted(() => {
     <button
       type="button"
       tabindex="-1"
+      :disabled="disabled"
       :aria-label="prefs.t.issue.toggleLabelsDropdown"
       class="shrink-0 rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
       @mousedown.prevent="toggleDropdown"

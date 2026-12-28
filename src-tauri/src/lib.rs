@@ -120,6 +120,7 @@ pub fn run() {
             commands::import_backup_cmd,
             commands::get_database_location_cmd,
             commands::migrate_database_storage_cmd,
+            commands::open_external_url_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TasksTracer Tauri application");
